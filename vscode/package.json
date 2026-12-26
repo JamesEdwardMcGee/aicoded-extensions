@@ -1,0 +1,27 @@
+{
+  "name": "aicoded-vscode",
+  "displayName": "AiCoded",
+  "description": "AiCoded in a side panel and an editor tab inside VS Code. Loads https://aicoded.co.uk.",
+  "version": "1.0.0",
+  "publisher": "aicoded",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onCommand:aicoded.openTab", "onCommand:aicoded.openBrowser"],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "aicoded", "title": "AiCoded", "icon": "$(comment-discussion)" }
+      ]
+    },
+    "views": {
+      "aicoded": [
+        { "type": "webview", "id": "aicoded.panel", "name": "AiCoded" }
+      ]
+    },
+    "commands": [
+      { "command": "aicoded.openTab", "title": "AiCoded: Open in an editor tab" },
+      { "command": "aicoded.openBrowser", "title": "AiCoded: Open in your web browser" }
+    ]
+  }
+}
