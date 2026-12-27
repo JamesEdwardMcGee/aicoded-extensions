@@ -209,6 +209,170 @@ async function execTool(name, args) {
   return { ok: false, error: `Unknown tool: ${name}` }
 }
 
+/* ── AiCoded account sign-in and saved keys ─────────────────── */
+
+const AICODED_SITE_URL = 'https://aicoded.co.uk/'
+
+function isAiCodedTab(tab) {
+  try {
+    const url = new URL(tab.url || '')
+    return url.protocol === 'https:' && url.hostname.toLowerCase() === 'aicoded.co.uk'
+  } catch {
+    return false
+  }
+}
+
+async function findAiCodedTab() {
+  const all = (await chrome.tabs.query({})) || []
+  const matches = all.filter((tab) => tab && tab.id != null && !tab.discarded && isAiCodedTab(tab))
+  return matches.find((tab) => tab.active) || matches.find((tab) => tab.status === 'complete') || matches[0] || null
+}
+
+/** Runs inside an aicoded.co.uk tab so the account cookie stays same-origin.
+ *  It returns only the signed-in user, the locked key vault text, and the
+ *  provider keys saved in the web app's local storage. */
+async function readAccountInPage() {
+  const out = { me: null, vault: null, local: null, reachable: false }
+  try {
+    const res = await fetch('/api/auth/me', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { accept: 'application/json' },
+    })
+    const data = await res.json().catch(() => null)
+    if (res.ok && data && typeof data === 'object') {
+      out.reachable = true
+      if (data.user && typeof data.user.email === 'string') out.me = data.user
+    }
+  } catch {
+    // The page may be offline; the caller reports the error.
+  }
+  if (!out.reachable) return out
+  if (out.me && !out.me.guest) {
+    try {
+      const res = await fetch('/api/sync?op=list', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      })
+      const data = await res.json().catch(() => null)
+      const item = data && Array.isArray(data.items) ? data.items.find((entry) => entry && entry.key === 'vault:keys') : null
+      if (item && typeof item.value === 'string' && item.value) {
+        out.vault = { value: item.value, updatedAt: Number(item.updatedAt) || 0 }
+      }
+    } catch {
+      // The vault is optional; local keys may still be present.
+    }
+    try {
+      const raw = localStorage.getItem('opencode-agent:v1')
+      if (raw) {
+        const saved = JSON.parse(raw)
+        const keys = {}
+        if (saved && saved.keys && typeof saved.keys === 'object') {
+          for (const [provider, value] of Object.entries(saved.keys)) {
+            if (typeof value === 'string' && value.trim()) keys[provider] = value.trim()
+          }
+        }
+        const sel = saved && saved.selection && typeof saved.selection === 'object' ? saved.selection : null
+        out.local = {
+          keys,
+          selection: sel ? { provider: sel.provider, modelId: sel.modelId } : null,
+        }
+      }
+    } catch {
+      // Local storage is optional.
+    }
+  }
+  return out
+}
+
+async function readAiCodedAccount(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: readAccountInPage,
+    })
+    const data = results && results[0] && results[0].result
+    return data && typeof data === 'object' ? data : null
+  } catch {
+    return null
+  }
+}
+
+function accountUserIsOwn(user) {
+  return Boolean(
+    user &&
+      typeof user.email === 'string' &&
+      user.email &&
+      !user.guest &&
+      !/@guest\.aicoded\.local$/i.test(user.email)
+  )
+}
+
+async function closeTabQuietly(tabId) {
+  if (tabId == null || !chrome.tabs.remove) return
+  try {
+    await chrome.tabs.remove(tabId)
+  } catch {
+    // The user may have closed it already.
+  }
+}
+
+async function connectAiCodedAccount(silentCheck) {
+  let tab = await findAiCodedTab()
+  let openedTabId = null
+  if (!tab) {
+    if (silentCheck) return { ok: false, needsTab: true, error: 'The AiCoded sign-in tab was closed.' }
+    tab = await chrome.tabs.create({ url: AICODED_SITE_URL, active: false })
+    if (!tab || tab.id == null) return { ok: false, error: 'Could not open AiCoded. Try again.' }
+    openedTabId = tab.id
+    await waitForTabReady(tab.id, 15000).catch(() => {})
+  } else if (tab.status === 'loading') {
+    await waitForTabReady(tab.id, 15000).catch(() => {})
+  }
+
+  let data = null
+  for (let attempt = 0; attempt < 3 && !data; attempt += 1) {
+    data = await readAiCodedAccount(tab.id)
+    if (!data) await sleep(450)
+  }
+  if (!data) {
+    await closeTabQuietly(openedTabId)
+    return { ok: false, error: 'Could not reach AiCoded. Reload the page or check your connection.' }
+  }
+
+  if (!data.reachable) {
+    await closeTabQuietly(openedTabId)
+    return { ok: false, error: 'Could not reach AiCoded. Check your connection and try again.' }
+  }
+
+  const user = data.me && typeof data.me.email === 'string' ? data.me : null
+  const signedIn = accountUserIsOwn(user)
+  if (!signedIn) {
+    if (silentCheck) {
+      return { ok: true, signedIn: false, needsSignIn: true, guest: Boolean(user && user.guest) }
+    }
+    // Bring the AiCoded tab forward so the user can sign in or create an account.
+    if (tab.id != null) {
+      try {
+        await chrome.tabs.update(tab.id, { active: true })
+      } catch {
+        // The tab can stay in the background; the panel still polls.
+      }
+    }
+    return { ok: true, signedIn: false, needsSignIn: true, guest: Boolean(user && user.guest) }
+  }
+
+  await closeTabQuietly(openedTabId)
+  return {
+    ok: true,
+    signedIn: true,
+    user: { name: String(user.name || ''), email: String(user.email || '') },
+    vault: data.vault && typeof data.vault.value === 'string' ? data.vault : null,
+    local: data.local && typeof data.local === 'object' ? data.local : null,
+  }
+}
+
 async function handleMessage(msg) {
   if (msg.type === 'GET_ACTIVE_TAB') {
     const tab = await getActiveTab()
@@ -265,6 +429,14 @@ async function handleMessage(msg) {
       return result && typeof result === 'object' ? result : { ok: false, error: 'The tool returned no result.' }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'The action failed.' }
+    }
+  }
+
+  if (msg.type === 'ACCOUNT_CONNECT') {
+    try {
+      return await connectAiCodedAccount(Boolean(msg.silentCheck))
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Could not check your AiCoded account. Try again.' }
     }
   }
 

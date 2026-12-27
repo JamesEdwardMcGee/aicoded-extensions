@@ -1,25 +1,32 @@
 # AiCoded Browser Agent (Chrome / Edge extension)
 
-An AI agent in your browser side panel. It can read the page you are on and,
-after you approve actions, click, type, scroll, choose options, press keys, and
-open pages in your browser.
+The AiCoded side panel for Chrome and Edge. It matches the AiCoded web app
+look: the orb mark, glass top bar and composer, round icon buttons, pill chips,
+and one blue accent. It can read the page you are on and, after you approve
+actions, click, type, scroll, choose options, press keys, and open pages in
+your browser.
 
-It uses your own API key for the provider you pick (OpenRouter, Muse / Meta
-Model API, OpenCode Zen, OpenAI, Gemini, Groq, Mistral, DeepSeek, Grok,
-Together, Cerebras, LLM7, local Ollama, or any OpenAI-compatible API). The key
-is stored in this browser only (`chrome.storage.local`) and is sent only to
-that provider. It is never sent to AiCoded.
+Use **Sign in with AiCoded** to load the provider keys already saved in your
+AiCoded account. You can also paste your own API key for the provider you pick
+(OpenRouter, Muse / Meta Model API, OpenCode Zen, OpenAI, Gemini, Groq, Mistral,
+DeepSeek, Grok, Together, Cerebras, LLM7, local Ollama, or any
+OpenAI-compatible API). Keys stay in this browser only
+(`chrome.storage.local`) and are sent only to the provider you pick.
 
-## Install (unpacked, version 2.0.0)
+## Install (unpacked, version 2.1.0)
 
-1. Download or copy this extension folder to your computer. Keep all files
-   together (`manifest.json`, `background.js`, `content.js`, `lib.js`,
-   `panel.html`, `panel.css`, `panel.js`, and the `icons` folder).
+1. Download the extension folder to your computer. Keep all files together
+   (`manifest.json`, `background.js`, `content.js`, `lib.js`, `panel.html`,
+   `panel.css`, `panel.js`, and the `icons` and `fonts` folders).
+   **If you download the GitHub ZIP:** extract it, then use the `browser`
+   folder inside `aicoded-extensions-main`. Do not select
+   `aicoded-extensions-main` itself. That top folder has no `manifest.json`,
+   and Chrome shows “Manifest file is missing or unreadable”.
 2. Open `chrome://extensions` in Chrome, or `edge://extensions` in Edge.
 3. Turn on **Developer mode** (top right in Chrome).
-4. Press **Load unpacked** and select this extension folder. It is named
-   `browser-extension` in the main website repo and `browser` in the
-   `aicoded-extensions` repo.
+4. Press **Load unpacked** and select the extension folder: `browser` in a
+   GitHub download, or `browser-extension` in the main website repo. The folder
+   you pick must show `manifest.json` directly inside it.
 5. Optional: press the puzzle-piece icon in the toolbar and pin **AiCoded
    Browser Agent** so its button stays visible.
 6. Optional (for local `file://` pages only): on the extension's card press
@@ -35,17 +42,49 @@ viewers stay blocked by Chrome.
 1. Open any normal website tab.
 2. Press the **AiCoded Browser Agent** button in the toolbar. The side panel
    opens on the right with the agent.
-3. Press the gear button (Settings) or **Open Settings** on the welcome card.
-4. Pick an **API provider**. For example:
+3. Press the gear button (Settings), or **Sign in with AiCoded** on the
+   welcome card.
+4. **Use your AiCoded account:** press **Sign in** in the AiCoded account box.
+   If you are not signed in, the extension opens an AiCoded tab. Sign in with
+   your email and password there (or create your account). Keep the side panel
+   open; it checks again and loads your keys automatically. See the next
+   section for details.
+5. **Or add a key by hand:** pick an **API provider**. For example:
    - **Muse (Meta Model API)** with a model such as `muse-ember-1.1`.
    - **OpenCode Zen** for `muse-ember-1.1-free`, `muse-ember-1.1`, or `muse-spark-1.3`.
    - **OpenRouter**, **OpenAI**, **Google Gemini**, **Groq**, and the others in the list.
-5. Pick or type a **model**. Only models that support tool calling can control
+6. Pick or type a **model**. Only models that support tool calling can control
    the page. If one does not, the extension tells you to pick another.
-6. Paste your **API key** for that provider. The **Get a key** link opens the
+7. Paste your **API key** for that provider. The **Get a key** link opens the
    provider's key page when one is known.
-7. Optional: press **Test connection** to check the key and model before saving.
-8. Press **Save**.
+8. Optional: press **Test connection** to check the key and model before saving.
+9. Press **Save**.
+
+## Use your AiCoded account
+
+The extension can use the same AiCoded account and keys as the website.
+
+1. In Settings, press **Sign in** in the **AiCoded account** box. If you are
+   already signed in on `aicoded.co.uk` in this browser, it connects at once.
+   If not, it opens an AiCoded tab so you can sign in or create your account.
+   The extension never sees or stores your AiCoded password.
+2. When you are signed in with your own account (not a guest account), the
+   extension reads the provider keys saved in AiCoded on this browser and
+   loads them into Settings. It also selects the provider and model saved in
+   AiCoded when this extension supports them.
+3. If your keys are locked in the **AiCoded Key vault** (Account hub → Key
+   vault), the panel shows a passphrase box. Type the passphrase you used to
+   lock the vault and press **Unlock and load keys**. The vault opens in the
+   extension panel only; the passphrase is never sent to AiCoded or saved.
+4. Keys for providers this extension does not have are skipped. The web app's
+   Ollama Cloud key is also skipped, because this extension's Ollama option is
+   for a local server. An LLM7.io key is optional and stays editable. If no
+   keys are found, lock your keys in the AiCoded Key vault or add a key in
+   Settings.
+
+Press **Check again** to load keys you added in AiCoded later. Press **Forget
+account** to remove the account from this extension; keys already loaded stay
+in Settings until you change them.
 
 **Base URL** is optional for normal providers and only overrides the address
 when needed. It is required for **Custom OpenAI-compatible API**. For a local
@@ -135,13 +174,16 @@ approve.
 ## Files
 
 - `manifest.json` – Manifest V3 setup, permissions, side panel, content script.
-- `background.js` – Service worker: calls the provider and runs browser tools on
-  the active tab.
+- `background.js` – Service worker: calls the provider, runs browser tools on
+  the active tab, and reads saved keys from your signed-in AiCoded account.
 - `content.js` – Runs on web pages: reads the page and performs page actions.
 - `lib.js` – Provider list, request building (chat and Responses APIs), tool
-  definitions, and friendly error messages. Shared by the panel and worker.
+  definitions, friendly error messages, and local key vault unlock. Shared by
+  the panel and worker.
 - `panel.html`, `panel.css`, `panel.js` – Side panel interface and agent loop.
 - `icons/` – Toolbar and extension icons.
+- `fonts/` – Bundled Inter and JetBrains Mono fonts (SIL Open Font License)
+  so the panel matches the web app offline.
 
 The extension is not on the Chrome Web Store yet. Load it unpacked as above,
 or zip this folder for your own distribution.

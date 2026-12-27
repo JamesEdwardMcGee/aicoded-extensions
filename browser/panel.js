@@ -5,7 +5,10 @@
   const EXT = globalThis.AICODED_EXT
   const SETTINGS_KEY = 'aicoded.browserAgent.settings.v1'
   const CHAT_KEY = 'aicoded.browserAgent.chat.v1'
+  const ACCOUNT_KEY = 'aicoded.browserAgent.account.v1'
   const MAX_STEPS = 12
+  const ACCOUNT_POLL_MS = 2500
+  const ACCOUNT_POLL_LIMIT = 72
   const DEFAULT_SETTINGS = {
     provider: 'openrouter',
     model: 'openrouter/free',
@@ -14,10 +17,10 @@
     keys: {},
   }
   const SUGGESTIONS = [
-    { label: 'Summarize this page', prompt: 'Summarize this page in a few short bullets.' },
-    { label: 'List the main links', prompt: 'List the main links on this page and what each one is for.' },
-    { label: 'Find something', prompt: 'Help me find this on the page: ' },
-    { label: 'Explain what I can do here', prompt: 'Look at this page and tell me what I can do here.' },
+    { icon: 'summary', label: 'Summarize this page', prompt: 'Summarize this page in a few short bullets.' },
+    { icon: 'links', label: 'List the main links', prompt: 'List the main links on this page and what each one is for.' },
+    { icon: 'search', label: 'Find something', prompt: 'Help me find this on the page: ' },
+    { icon: 'bulb', label: 'Explain what I can do here', prompt: 'Look at this page and tell me what I can do here.' },
   ]
   const state = {
     settings: { ...DEFAULT_SETTINGS },
@@ -31,6 +34,11 @@
     labels: new Map(),
     workingText: '',
     step: 1,
+    account: { email: '', name: '', vault: null, unlockedVault: '' },
+    accountBusy: false,
+    awaitingSignIn: false,
+    accountPoll: 0,
+    accountPollCount: 0,
   }
 
   let els = {}
@@ -78,6 +86,76 @@
     return String((settings && settings.keys && settings.keys[provider]) || '').trim()
   }
 
+  function normalizeAccount(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {}
+    return {
+      email: typeof r.email === 'string' ? r.email.trim().slice(0, 254) : '',
+      name: typeof r.name === 'string' ? r.name.trim().slice(0, 80) : '',
+    }
+  }
+
+  function ns(tag) {
+    return document.createElementNS('http://www.w3.org/2000/svg', tag)
+  }
+
+  /** The AiCoded orb mark, the same face as the website and app icon. */
+  function orbSvg(size) {
+    const svg = ns('svg')
+    svg.setAttribute('viewBox', '0 0 128 128')
+    svg.setAttribute('width', String(size))
+    svg.setAttribute('height', String(size))
+    svg.setAttribute('aria-hidden', 'true')
+    svg.setAttribute('focusable', 'false')
+    const body = ns('circle')
+    body.setAttribute('class', 'orb-body')
+    body.setAttribute('cx', '64')
+    body.setAttribute('cy', '64')
+    body.setAttribute('r', '60')
+    svg.append(body)
+    for (const x of ['42.52', '79']) {
+      const eye = ns('rect')
+      eye.setAttribute('class', 'orb-eye')
+      eye.setAttribute('x', x)
+      eye.setAttribute('y', '48.52')
+      eye.setAttribute('width', '6.48')
+      eye.setAttribute('height', '21.84')
+      eye.setAttribute('rx', '3.24')
+      svg.append(eye)
+    }
+    return svg
+  }
+
+  function suggestionIcon(name, size) {
+    const svg = ns('svg')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('width', String(size || 12))
+    svg.setAttribute('height', String(size || 12))
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '1.9')
+    svg.setAttribute('stroke-linecap', 'round')
+    svg.setAttribute('stroke-linejoin', 'round')
+    svg.setAttribute('aria-hidden', 'true')
+    const add = (tag, attrs) => {
+      const node = ns(tag)
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value)
+      svg.append(node)
+    }
+    if (name === 'summary') {
+      add('path', { d: 'M6 3.5h8.5l3.5 3.5v13.5H6z' })
+      add('path', { d: 'M9 10.5h6M9 14h6M9 17.5h4' })
+    } else if (name === 'links') {
+      add('path', { d: 'M10 14a4 4 0 005.66 0l3-3a4 4 0 00-5.66-5.66l-1 1' })
+      add('path', { d: 'M14 10a4 4 0 00-5.66 0l-3 3a4 4 0 005.66 5.66l1-1' })
+    } else if (name === 'search') {
+      add('circle', { cx: '11', cy: '11', r: '6.5' })
+      add('path', { d: 'M16 16l4.5 4.5' })
+    } else {
+      add('path', { d: 'M9 18h6M10 21h4M12 3a6 6 0 00-3.8 10.6c.7.6 1.3 1.4 1.3 2.4h5c0-1 .6-1.8 1.3-2.4A6 6 0 0012 3z' })
+    }
+    return svg
+  }
+
   function normalizeSettings(raw) {
     const r = raw && typeof raw === 'object' ? raw : {}
     const provider = EXT.getProvider(r.provider) ? r.provider : DEFAULT_SETTINGS.provider
@@ -104,7 +182,7 @@
     if (!settings.model) return `Add a model name for ${info.label} in Settings.`
     if (info.custom && !settings.baseUrl) return 'Add the API base URL for the custom provider in Settings.'
     if (!info.keyless && !info.keyOptional && !apiKeyFor(settings, settings.provider)) {
-      return `Add your ${info.label} API key in Settings to start.`
+      return `Sign in with AiCoded to load your keys, or add your ${info.label} key in Settings.`
     }
     return ''
   }
@@ -171,10 +249,12 @@
   function cacheEls() {
     const ids = [
       'chat', 'prompt', 'sendBtn', 'stopBtn', 'newChatBtn', 'settingsBtn', 'tabPill', 'tabPillText',
-      'statusBanner', 'statusBannerText', 'statusBannerBtn', 'modelHint', 'stepHint', 'settingsModal',
+      'statusBanner', 'statusBannerText', 'statusBannerBtn', 'modelHint', 'modelHintText', 'stepHint', 'settingsModal',
       'settingsBackdrop', 'closeSettingsBtn', 'providerSelect', 'modelInput', 'modelList', 'keyField',
       'keyFieldLabel', 'keyLink', 'apiKeyInput', 'showKeyBtn', 'baseUrlInput', 'baseHint',
       'askBeforeInput', 'settingsMessage', 'testBtn', 'cancelSettingsBtn', 'saveSettingsBtn', 'toast',
+      'topbarTitle', 'suggestions', 'composerBox', 'accountDetail', 'accountConnectBtn',
+      'accountVault', 'vaultPassphrase', 'vaultUnlockBtn', 'accountMessage', 'accountForgetBtn',
     ]
     els = {}
     for (const id of ids) els[id] = document.getElementById(id)
@@ -217,23 +297,51 @@
     if (changed) saveChat()
   }
 
+  function buildSuggestions() {
+    if (!els.suggestions) return
+    els.suggestions.replaceChildren()
+    for (const item of SUGGESTIONS) {
+      const icon = h('span', { class: 'chip-icon', 'aria-hidden': 'true' })
+      icon.append(suggestionIcon(item.icon, 12))
+      els.suggestions.append(
+        h('button', {
+          type: 'button',
+          class: 'chip',
+          on: {
+            click: () => {
+              els.prompt.value = item.prompt
+              autoResizePrompt()
+              updateComposerUi()
+              els.prompt.focus()
+              if (item.prompt.endsWith(': ')) els.prompt.setSelectionRange(els.prompt.value.length, els.prompt.value.length)
+            },
+          },
+        }, icon, h('span', { text: item.label }))
+      )
+    }
+  }
+
   async function init() {
     cacheEls()
 
     for (const [id, info] of Object.entries(EXT.PROVIDERS)) {
       els.providerSelect.append(h('option', { value: id, text: info.label }))
     }
+    buildSuggestions()
 
     bindEvents()
     wireTabEvents()
 
     let stored = {}
     try {
-      stored = (await chrome.storage.local.get([SETTINGS_KEY, CHAT_KEY])) || {}
+      stored = (await chrome.storage.local.get([SETTINGS_KEY, CHAT_KEY, ACCOUNT_KEY])) || {}
     } catch {
       stored = {}
     }
     state.settings = normalizeSettings(stored[SETTINGS_KEY])
+    const account = normalizeAccount(stored[ACCOUNT_KEY])
+    state.account.email = account.email
+    state.account.name = account.name
     const chat = stored[CHAT_KEY] && typeof stored[CHAT_KEY] === 'object' ? stored[CHAT_KEY] : {}
     state.display = Array.isArray(chat.display)
       ? chat.display.filter((item) => item && typeof item === 'object' && typeof item.role === 'string')
@@ -242,6 +350,7 @@
     repairInterruptedChat()
 
     updateSettingsUi()
+    updateAccountUi()
     renderChat(true)
     void refreshActiveTab()
   }
@@ -301,41 +410,45 @@
   /* ── Rendering: chat and actions ───────────────────────────────── */
 
   function renderEmpty() {
-    const wrap = h('div', { class: 'empty' })
-    wrap.append(h('div', { class: 'empty-mark', 'aria-hidden': 'true', text: '✦' }))
-    wrap.append(h('h1', { text: 'What should I do in this tab?' }))
+    const wrap = h('div', { class: 'empty-hero' })
+    const orb = h('div', { class: 'orb-hero', 'aria-hidden': 'true' })
+    orb.append(orbSvg(78))
+    wrap.append(orb)
+    wrap.append(
+      h('div', { class: 'empty-status' },
+        h('span', { class: 'status-dot', 'aria-hidden': 'true' }),
+        h('span', { text: 'Idle' })
+      )
+    )
+    wrap.append(h('h1', { class: 'empty-title', text: 'What can I help you ship?' }))
     wrap.append(
       h('p', {
-        text: 'I can read this page, click, type, scroll, and open sites. You approve actions before they run.',
+        class: 'empty-sub',
+        text: 'I can read this tab, click, type, scroll, and open sites. You approve each change before it runs.',
       })
     )
     const gap = settingsGap(state.settings)
     if (gap) {
       const card = h('div', { class: 'setup-card' })
       card.append(h('span', { text: gap }))
-      card.append(h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Open Settings', on: { click: openSettings } }))
-      wrap.append(card)
-    }
-    const suggestions = h('div', { class: 'suggestions' })
-    for (const item of SUGGESTIONS) {
-      suggestions.append(
+      const actions = h('div', { class: 'setup-actions' })
+      actions.append(
         h('button', {
           type: 'button',
-          class: 'suggestion',
-          text: item.label,
+          class: 'btn btn-primary btn-sm',
+          text: state.account.email ? 'Use AiCoded account' : 'Sign in with AiCoded',
           on: {
             click: () => {
-              els.prompt.value = item.prompt
-              autoResizePrompt()
-              updateComposerUi()
-              els.prompt.focus()
-              if (item.prompt.endsWith(': ')) els.prompt.setSelectionRange(els.prompt.value.length, els.prompt.value.length)
+              openSettings()
+              void connectAccount(false)
             },
           },
-        })
+        }),
+        h('button', { type: 'button', class: 'btn btn-quiet btn-sm', text: 'Add a key', on: { click: openSettings } })
       )
+      card.append(actions)
+      wrap.append(card)
     }
-    wrap.append(suggestions)
     return wrap
   }
 
@@ -368,23 +481,34 @@
   function renderDisplayItem(item) {
     if (!item || typeof item !== 'object') return null
     if (item.role === 'user') {
-      return h('div', { class: 'msg-row user' }, h('div', { class: 'bubble user-bubble', text: item.text || '' }))
+      return h('div', { class: 'msg-row user' }, h('div', { class: 'user-bubble', text: item.text || '' }))
     }
     if (item.role === 'error') {
-      return h(
-        'div',
-        { class: 'msg-row assistant' },
-        h('div', { class: 'bubble error-bubble', role: 'alert', text: item.text || 'Something went wrong.' })
+      const card = h('div', { class: 'error-card', role: 'alert' })
+      card.append(
+        h('strong', { class: 'error-title', text: 'The request did not finish' }),
+        h('p', { class: 'error-text', text: item.text || 'Something went wrong.' })
       )
+      return h('div', { class: 'msg-row assistant' }, card)
     }
     if (item.role === 'note') {
-      return h('div', { class: 'msg-row assistant' }, h('div', { class: 'bubble note-bubble', text: item.text || '' }))
+      return h('div', { class: 'msg-row note' }, h('div', { class: 'note-bubble', text: item.text || '' }))
     }
     if (item.role === 'assistant') {
       const row = h('div', { class: 'msg-row assistant' })
       const text = typeof item.text === 'string' ? item.text.trim() : ''
-      if (text) row.append(h('div', { class: 'bubble assistant-bubble', text }))
-      if (Array.isArray(item.actions) && item.actions.length > 0) {
+      const hasActions = Array.isArray(item.actions) && item.actions.length > 0
+      if (text || hasActions) {
+        const info = EXT.getProvider(state.settings.provider)
+        const head = h('div', { class: 'assistant-head' })
+        const orb = h('span', { class: 'assistant-orb', 'aria-hidden': 'true' })
+        orb.append(orbSvg(20))
+        head.append(orb, h('span', { class: 'assistant-name', text: 'AiCoded Agent' }))
+        if (info) head.append(h('span', { class: 'assistant-tag', text: `${info.label} · ${state.settings.model || 'No model'}` }))
+        row.append(head)
+      }
+      if (text) row.append(h('div', { class: 'assistant-bubble', text }))
+      if (hasActions) {
         const list = h('div', { class: 'actions' })
         for (const action of item.actions) {
           if (action && typeof action === 'object') list.append(actionCard(action))
@@ -396,22 +520,33 @@
     return null
   }
 
+  function updateTopbarTitle() {
+    if (!els.topbarTitle) return
+    const firstUser = state.display.find((item) => item && item.role === 'user' && typeof item.text === 'string' && item.text.trim())
+    els.topbarTitle.textContent = firstUser ? truncate(firstUser.text, 34) : 'New chat'
+  }
+
   function renderChat(forceScroll) {
     const chatEl = els.chat
     if (!chatEl) return
     const nearBottom = chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 140
+    const empty = state.display.length === 0
     chatEl.replaceChildren()
     for (const item of state.display) {
       const node = renderDisplayItem(item)
       if (node) chatEl.append(node)
     }
-    if (state.display.length === 0) chatEl.append(renderEmpty())
+    if (empty) chatEl.append(renderEmpty())
+    chatEl.classList.toggle('is-empty', empty)
+    if (els.suggestions) els.suggestions.hidden = !empty
+    updateTopbarTitle()
     if (state.busy) {
       const working = h('div', { class: 'working-row', role: 'status' })
-      working.append(h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('span', { text: state.workingText || 'Working…' }))
+      working.append(h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('span', { class: 'working-text', text: state.workingText || 'Working…' }))
       chatEl.append(working)
     }
-    if (forceScroll || nearBottom || state.display.length === 0) {
+    updateComposerUi()
+    if (forceScroll || nearBottom || empty) {
       requestAnimationFrame(() => {
         chatEl.scrollTop = chatEl.scrollHeight
       })
@@ -781,18 +916,23 @@
     els.newChatBtn.disabled = busy
     els.newChatBtn.title = busy ? 'Stop the current task first' : 'New chat'
     els.stepHint.textContent = busy ? `Step ${Math.min(state.step || 1, MAX_STEPS)} of ${MAX_STEPS}` : ''
-    els.prompt.placeholder = settingsGap(state.settings)
-      ? 'Add your API key in Settings to start…'
-      : 'Ask AiCoded to do something on this page…'
+    els.sendBtn.dataset.ready = !busy && els.prompt.value.trim() ? 'true' : 'false'
+    const gap = settingsGap(state.settings)
+    els.prompt.placeholder = gap
+      ? 'Sign in or add a key to start…'
+      : state.display.length === 0
+        ? 'Ask anything…'
+        : 'Message AiCoded…'
   }
 
   function updateSettingsUi() {
     const gap = settingsGap(state.settings)
     const info = EXT.getProvider(state.settings.provider)
-    els.statusBanner.hidden = !gap
+    els.statusBanner.hidden = !gap || state.display.length === 0
     els.statusBannerText.textContent = gap || ''
-    els.modelHint.textContent = info ? `${info.label} · ${state.settings.model || 'No model'}` : 'Choose an API in Settings'
+    els.modelHintText.textContent = info ? `${info.label} · ${state.settings.model || 'No model'}` : 'Choose an API in Settings'
     els.modelHint.title = gap || 'Change API, model, or key'
+    els.modelHint.classList.toggle('ready', !gap)
     updateComposerUi()
   }
 
@@ -804,6 +944,249 @@
 
   function hideSettingsMessage() {
     setSettingsMessage('', '')
+  }
+
+  /* ── AiCoded account ───────────────────────────────────────────── */
+
+  function setAccountMessage(text, kind) {
+    if (!els.accountMessage) return
+    els.accountMessage.hidden = !text
+    els.accountMessage.className = `form-message${kind ? ` ${kind}` : ''}`
+    els.accountMessage.textContent = text || ''
+  }
+
+  function updateAccountUi() {
+    if (!els.accountDetail) return
+    const connected = Boolean(state.account.email)
+    els.accountDetail.textContent = connected
+      ? `Signed in as ${state.account.email}`
+      : 'Sign in to load your saved provider keys.'
+    els.accountConnectBtn.textContent = state.awaitingSignIn ? 'Check sign-in' : connected ? 'Check again' : 'Sign in'
+    els.accountConnectBtn.disabled = state.accountBusy
+    els.accountForgetBtn.hidden = !connected && !state.awaitingSignIn
+    els.accountForgetBtn.textContent = connected ? 'Forget account' : 'Cancel sign-in'
+    els.accountForgetBtn.disabled = state.accountBusy
+    els.accountVault.hidden = !(connected && state.account.vault && typeof state.account.vault.value === 'string')
+    els.vaultUnlockBtn.disabled = state.accountBusy
+  }
+
+  function saveAccountSession() {
+    try {
+      chrome.storage.local.set({ [ACCOUNT_KEY]: { email: state.account.email, name: state.account.name } }).catch(() => {})
+    } catch {
+      // The account stays usable in this panel session.
+    }
+  }
+
+  function stopAccountPolling() {
+    if (state.accountPoll) {
+      window.clearInterval(state.accountPoll)
+      state.accountPoll = 0
+    }
+  }
+
+  function startAccountPolling() {
+    stopAccountPolling()
+    state.accountPollCount = 0
+    state.accountPoll = window.setInterval(() => {
+      if (state.accountPollCount >= ACCOUNT_POLL_LIMIT) {
+        stopAccountPolling()
+        state.awaitingSignIn = false
+        setAccountMessage('Still not signed in. Press “Sign in” again to reopen AiCoded.', '')
+        updateAccountUi()
+        return
+      }
+      state.accountPollCount += 1
+      if (!state.accountBusy) void connectAccount(true)
+    }, ACCOUNT_POLL_MS)
+  }
+
+  function syncSettingsFormFromState() {
+    formProvider = state.settings.provider
+    formKeys = { ...(state.settings.keys || {}) }
+    els.providerSelect.value = formProvider
+    applyProviderToForm(true)
+    els.modelInput.value = state.settings.model || ''
+    els.baseUrlInput.value = state.settings.baseUrl || ''
+    els.apiKeyInput.value = formKeys[formProvider] || ''
+    els.apiKeyInput.type = 'password'
+    els.showKeyBtn.textContent = 'Show'
+    els.showKeyBtn.setAttribute('aria-label', 'Show API key')
+  }
+
+  async function applyImportedAccountKeys(rawKeys, selection) {
+    const mapped = EXT.mapAccountKeys(rawKeys, selection)
+    const imported = Object.keys(mapped.keys)
+    if (imported.length === 0 && !mapped.selection) {
+      return { imported: 0, skipped: mapped.skipped.length, picked: '' }
+    }
+    const next = normalizeSettings({ ...state.settings, keys: { ...state.settings.keys, ...mapped.keys } })
+    let picked = ''
+    if (mapped.selection) {
+      next.provider = mapped.selection.provider
+      next.model = mapped.selection.model
+      next.baseUrl = ''
+      picked = `${EXT.getProvider(next.provider).label} · ${next.model}`
+    }
+    state.settings = next
+    try {
+      await chrome.storage.local.set({ [SETTINGS_KEY]: state.settings })
+    } catch {
+      // Keep the keys for this panel session.
+    }
+    updateSettingsUi()
+    if (!els.settingsModal.hidden) syncSettingsFormFromState()
+    renderChat(true)
+    return { imported: imported.length, skipped: mapped.skipped.length, picked }
+  }
+
+  async function handleAccountConnected(res) {
+    stopAccountPolling()
+    state.awaitingSignIn = false
+    const user = res.user && typeof res.user === 'object' ? res.user : {}
+    state.account.email = String(user.email || '').trim().slice(0, 254)
+    state.account.name = String(user.name || '').trim().slice(0, 80)
+    const incomingVault = res.vault && typeof res.vault.value === 'string' ? res.vault : null
+    state.account.vault = incomingVault && incomingVault.value !== state.account.unlockedVault ? incomingVault : null
+    const local = res.local && typeof res.local === 'object' ? res.local : {}
+    saveAccountSession()
+    updateAccountUi()
+
+    const result = await applyImportedAccountKeys(local.keys, local.selection)
+    const parts = []
+    if (result.imported > 0) parts.push(`Loaded ${result.imported} ${result.imported === 1 ? 'key' : 'keys'} from your AiCoded account.`)
+    if (result.picked) parts.push(`Selected ${result.picked}.`)
+    if (result.skipped > 0) {
+      parts.push(`${result.skipped} other ${result.skipped === 1 ? 'key uses a provider' : 'keys use providers'} this extension does not use.`)
+    }
+    if (result.imported === 0 && result.skipped === 0) {
+      if (state.account.vault) {
+        parts.push('Your keys are locked in your AiCoded key vault. Enter your passphrase below to load them.')
+      } else {
+        parts.push('No API keys are saved in AiCoded on this browser yet. Lock your keys in AiCoded → Account → Key vault, or add a key below.')
+      }
+    } else if (state.account.vault) {
+      parts.push('Your locked AiCoded key vault can add more keys. Enter its passphrase below.')
+    }
+    updateAccountUi()
+    setAccountMessage(parts.join(' '), result.imported > 0 || result.picked ? 'success' : '')
+    if (state.account.vault) {
+      window.setTimeout(() => {
+        try {
+          els.vaultPassphrase.focus()
+        } catch {
+          // Ignore focus failures.
+        }
+      }, 40)
+    }
+  }
+
+  async function connectAccount(silent) {
+    if (state.accountBusy) return false
+    if (!silent) stopAccountPolling()
+    state.accountBusy = true
+    if (!silent) setAccountMessage('Checking your AiCoded account…', '')
+    updateAccountUi()
+    const res = await sendBackground({ type: 'ACCOUNT_CONNECT', silentCheck: Boolean(silent) }, 45000)
+    state.accountBusy = false
+    if (res && res.ok && res.signedIn) {
+      await handleAccountConnected(res)
+      return true
+    }
+    if (res && res.ok && res.needsSignIn) {
+      if (res.needsTab) {
+        stopAccountPolling()
+        state.awaitingSignIn = false
+        setAccountMessage('The AiCoded tab was closed. Press “Sign in” again to reopen it.', '')
+        updateAccountUi()
+        return false
+      }
+      state.account.email = ''
+      state.account.name = ''
+      state.account.vault = null
+      state.account.unlockedVault = ''
+      saveAccountSession()
+      state.awaitingSignIn = true
+      updateAccountUi()
+      if (!silent) {
+        setAccountMessage(
+          res.guest
+            ? 'You are using a guest account. Open the AiCoded tab that just opened, choose Sign in or Account, and use your own email. This panel checks again when you are done.'
+            : 'Open the AiCoded tab that just opened, choose Sign in or Account, and sign in. This panel checks again when you are done.',
+          ''
+        )
+        startAccountPolling()
+      }
+      return false
+    }
+    stopAccountPolling()
+    state.awaitingSignIn = false
+    updateAccountUi()
+    setAccountMessage((res && res.error) || 'Could not check your AiCoded account. Try again.', 'error')
+    return false
+  }
+
+  async function unlockAccountVault() {
+    if (state.accountBusy) return
+    const vault = state.account.vault
+    if (!vault || typeof vault.value !== 'string') {
+      setAccountMessage('No locked AiCoded key vault was found. Press “Check again” first.', 'error')
+      return
+    }
+    const passphrase = els.vaultPassphrase.value
+    if (!passphrase) {
+      setAccountMessage('Enter the passphrase you used to lock your keys in AiCoded.', 'error')
+      els.vaultPassphrase.focus()
+      return
+    }
+    state.accountBusy = true
+    updateAccountUi()
+    els.vaultUnlockBtn.textContent = 'Unlocking…'
+    setAccountMessage('Unlocking your key vault in this panel…', '')
+    try {
+      const unlocked = await EXT.decryptVaultPayload(vault.value, passphrase)
+      state.account.unlockedVault = vault.value
+      const result = await applyImportedAccountKeys(unlocked, null)
+      els.vaultPassphrase.value = ''
+      state.account.vault = null
+      updateAccountUi()
+      if (result.imported > 0) {
+        setAccountMessage(
+          `Unlocked and loaded ${result.imported} ${result.imported === 1 ? 'key' : 'keys'} from your AiCoded key vault.${
+            result.skipped ? ` ${result.skipped} other ${result.skipped === 1 ? 'key uses a provider' : 'keys use providers'} this extension does not use.` : ''
+          }`,
+          'success'
+        )
+      } else {
+        setAccountMessage('The vault opened, but it has no keys this extension can use.', 'error')
+      }
+    } catch (err) {
+      setAccountMessage(err instanceof Error ? err.message : 'Could not unlock your keys. Try again.', 'error')
+    } finally {
+      state.accountBusy = false
+      els.vaultUnlockBtn.textContent = 'Unlock and load keys'
+      updateAccountUi()
+    }
+  }
+
+  function forgetAccount() {
+    const hadAccount = Boolean(state.account.email)
+    stopAccountPolling()
+    state.awaitingSignIn = false
+    state.account = { email: '', name: '', vault: null, unlockedVault: '' }
+    try {
+      chrome.storage.local.set({ [ACCOUNT_KEY]: null }).catch(() => {})
+    } catch {
+      // Reload clears it.
+    }
+    els.vaultPassphrase.value = ''
+    setAccountMessage(
+      hadAccount
+        ? 'AiCoded account removed from this extension. Keys already loaded stay in Settings.'
+        : 'Sign-in check stopped. Press “Sign in” again when you are ready.',
+      ''
+    )
+    updateAccountUi()
   }
 
   function applyProviderToForm(initial) {
@@ -844,6 +1227,7 @@
 
   function openSettings() {
     populateSettingsForm()
+    updateAccountUi()
     els.settingsModal.hidden = false
     window.setTimeout(() => {
       try {
@@ -856,6 +1240,7 @@
 
   function closeSettings() {
     els.settingsModal.hidden = true
+    if (els.vaultPassphrase) els.vaultPassphrase.value = ''
   }
 
   function onProviderChange() {
@@ -989,6 +1374,15 @@
     els.showKeyBtn.addEventListener('click', toggleShowKey)
     els.saveSettingsBtn.addEventListener('click', () => void saveSettingsFromForm())
     els.testBtn.addEventListener('click', () => void testConnectionFromForm())
+    els.accountConnectBtn.addEventListener('click', () => void connectAccount(false))
+    els.vaultUnlockBtn.addEventListener('click', () => void unlockAccountVault())
+    els.accountForgetBtn.addEventListener('click', forgetAccount)
+    els.vaultPassphrase.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        void unlockAccountVault()
+      }
+    })
 
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !els.settingsModal.hidden) {

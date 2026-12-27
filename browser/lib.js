@@ -72,9 +72,9 @@
       models: ['llama-3.3-70b', 'gpt-oss-120b'],
     },
     llm7: {
-      label: 'LLM7.io (no key)',
+      label: 'LLM7.io (key optional)',
       endpoint: 'https://api.llm7.io/v1/chat/completions',
-      keyless: true,
+      keyOptional: true,
       models: ['gpt-oss:120b', 'llama-4-maverick'],
     },
     ollama: {
@@ -562,6 +562,79 @@
     return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean
   }
 
+  /* ── AiCoded account helpers ──────────────────────────────── */
+
+  function accountFromBase64(value) {
+    const bin = atob(value)
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i)
+    return out
+  }
+
+  /** Decrypt the locked key vault synced by aicoded.co.uk (PBKDF2 + AES-GCM).
+   *  This runs in the side panel; the passphrase never leaves the device. */
+  async function decryptVaultPayload(payload, passphrase) {
+    const phrase = String(passphrase || '')
+    if (!phrase) throw new Error('Enter your AiCoded key vault passphrase.')
+    let parsed = null
+    try {
+      parsed = JSON.parse(String(payload || ''))
+    } catch {
+      parsed = null
+    }
+    if (!parsed || parsed.v !== 1 || typeof parsed.salt !== 'string' || typeof parsed.iv !== 'string' || typeof parsed.ct !== 'string') {
+      throw new Error('The saved key vault is damaged. Lock your keys again in AiCoded.')
+    }
+    const iterations = Number(parsed.iter) >= 100000 ? Number(parsed.iter) : 250000
+    const subtle = root.crypto && root.crypto.subtle
+    if (!subtle) throw new Error('This browser cannot unlock the key vault. Add your key in Settings instead.')
+    try {
+      const base = await subtle.importKey('raw', new TextEncoder().encode(phrase), 'PBKDF2', false, ['deriveKey'])
+      const key = await subtle.deriveKey(
+        { name: 'PBKDF2', salt: accountFromBase64(parsed.salt), iterations, hash: 'SHA-256' },
+        base,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['decrypt']
+      )
+      const plain = await subtle.decrypt(
+        { name: 'AES-GCM', iv: accountFromBase64(parsed.iv) },
+        key,
+        accountFromBase64(parsed.ct)
+      )
+      const data = JSON.parse(new TextDecoder().decode(plain))
+      const out = {}
+      for (const [provider, value] of Object.entries(data || {})) {
+        if (typeof value === 'string' && value.trim()) out[provider] = value.trim()
+      }
+      return out
+    } catch {
+      throw new Error('That passphrase did not unlock your keys. Check it and try again.')
+    }
+  }
+
+  /** Keep only provider keys and model choices that this extension supports.
+   *  The web app's Ollama key is for Ollama Cloud, while this extension's
+   *  Ollama provider is local and keyless. Custom needs a base URL from
+   *  Settings, so both are skipped instead of importing a wrong setup. */
+  function mapAccountKeys(rawKeys, selection) {
+    const UNIMPORTABLE = new Set(['ollama', 'custom'])
+    const supported = (provider) => Boolean(PROVIDERS[provider]) && !UNIMPORTABLE.has(provider)
+    const keys = {}
+    const skipped = []
+    for (const [provider, value] of Object.entries(rawKeys && typeof rawKeys === 'object' ? rawKeys : {})) {
+      if (typeof value !== 'string' || !value.trim()) continue
+      if (supported(provider)) keys[provider] = value.trim()
+      else skipped.push(provider)
+    }
+    let pick = null
+    if (selection && typeof selection === 'object' && typeof selection.provider === 'string' && supported(selection.provider)) {
+      const model = typeof selection.modelId === 'string' ? selection.modelId.trim().slice(0, 120) : ''
+      if (model) pick = { provider: selection.provider, model }
+    }
+    return { keys, skipped, selection: pick }
+  }
+
   function targetLabel(args, labels) {
     if (args && args.id) {
       const hit = labels && labels.get ? labels.get(String(args.id)) : null
@@ -618,5 +691,7 @@
     parseToolArguments,
     summarizeAction,
     friendlyError,
+    decryptVaultPayload,
+    mapAccountKeys,
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this)
