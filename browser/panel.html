@@ -47,33 +47,71 @@
 
       <footer class="composer">
         <div class="composer-shell">
+          <div id="suggestions" class="suggestions" role="group" aria-label="Suggested prompts" hidden></div>
           <div id="composerBox" class="composer-box composer-glass">
+            <button type="button" id="composerNewBtn" class="composer-icon-btn" aria-label="New chat" title="New chat">
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
             <textarea
               id="prompt"
               rows="1"
-              placeholder="Ask anything…"
+              placeholder="How can I help you today?"
               aria-label="Message AiCoded"
             ></textarea>
-            <div class="composer-row">
-              <button type="button" id="modelHint" class="model-chip" title="Change API, model, or key">
-                <span class="model-dot" aria-hidden="true"></span>
-                <span id="modelHintText" class="model-chip-text"></span>
+            <div class="composer-actions">
+              <button type="button" id="actToggleBtn" class="composer-icon-btn act-toggle" aria-label="Act without asking" aria-pressed="false" title="Act without asking: off">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4.5 5.5l7.5 6.5-7.5 6.5z" />
+                  <path d="M13 5.5l7.5 6.5-7.5 6.5z" />
+                  <path d="M19 3v4M17 5h4" />
+                </svg>
               </button>
-              <div class="composer-actions">
-                <span id="stepHint" class="step-hint"></span>
-                <button type="button" id="stopBtn" class="composer-send" data-stop="true" aria-label="Stop" title="Stop" hidden>
-                  <span class="stop-square" aria-hidden="true"></span>
-                </button>
-                <button type="button" id="sendBtn" class="composer-send" data-ready="false" aria-label="Send message" title="Send (Enter)">
-                  <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
-                    <path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.993.993 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z" />
+              <button type="button" id="stopBtn" class="composer-send" data-stop="true" aria-label="Stop" title="Stop" hidden>
+                <span class="stop-square" aria-hidden="true"></span>
+              </button>
+              <button type="button" id="sendBtn" class="composer-send" data-ready="false" aria-label="Send message" title="Send (Enter)">
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 19V5M6 11l6-6 6 6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="composer-meta">
+            <div class="mode-wrap">
+              <button type="button" id="modeBtn" class="composer-select mode-btn" aria-haspopup="menu" aria-expanded="false" title="Choose if page changes wait for your Allow">
+                <span class="mode-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 6l7 6-7 6z" />
+                    <path d="M13 6l7 6-7 6z" />
                   </svg>
+                </span>
+                <span id="modeBtnText" class="mode-btn-text">Ask before actions</span>
+                <svg class="chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </button>
+              <div id="modeMenu" class="mode-menu" role="menu" aria-label="Action mode" hidden>
+                <button type="button" id="modeAskBtn" class="mode-option" role="menuitemradio" aria-checked="true">
+                  <span class="mode-option-head"><strong>Ask before actions</strong><span class="mode-check" aria-hidden="true">✓</span></span>
+                  <span class="mode-option-sub">Page changes wait for your Allow.</span>
+                </button>
+                <button type="button" id="modeActBtn" class="mode-option" data-act="true" role="menuitemradio" aria-checked="false">
+                  <span class="mode-option-head"><strong>Act without asking</strong><span class="mode-check" aria-hidden="true">✓</span></span>
+                  <span class="mode-option-sub">Clicks, typing and pages run right away. Stop still works.</span>
                 </button>
               </div>
             </div>
+            <span id="stepHint" class="step-hint"></span>
+            <button type="button" id="modelHint" class="composer-select model-select" title="Change API, model, or key">
+              <span id="modelHintText" class="model-select-text"></span>
+              <svg class="chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </button>
           </div>
-          <div id="suggestions" class="suggestions" role="group" aria-label="Suggested prompts" hidden></div>
-          <p class="composer-footnote">Browser actions wait for your Allow. AI models can make mistakes.</p>
+          <p id="composerFootnote" class="composer-footnote">Browser actions wait for your Allow. AI models can make mistakes.</p>
         </div>
       </footer>
     </div>
@@ -150,7 +188,7 @@
             <input id="askBeforeInput" type="checkbox" checked />
             <span>
               <strong>Ask before actions that change the page</strong>
-              <small>Clicks, typing, dropdowns, key presses, and opening pages wait for your Allow. Reading and scrolling run without asking.</small>
+              <small>When off, the agent acts without asking. You can also change this below the message box. Reading and scrolling always run without asking.</small>
             </span>
           </label>
           <p class="privacy-note">

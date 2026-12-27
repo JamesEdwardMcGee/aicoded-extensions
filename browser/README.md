@@ -1,10 +1,11 @@
 # AiCoded Browser Agent (Chrome / Edge extension)
 
 The AiCoded side panel for Chrome and Edge. It matches the AiCoded web app
-look: the orb mark, glass top bar and composer, round icon buttons, pill chips,
-and one blue accent. It can read the page you are on and, after you approve
-actions, click, type, scroll, choose options, press keys, and open pages in
-your browser.
+look: the orb logo (also the toolbar icon), glass top bar and composer, round
+icon buttons, pill chips, a blue accent for Ask mode, and a gold accent for
+Act without asking mode. It can read the page you are on, click, type, scroll,
+choose options, press keys, and open pages in your browser. In Ask mode, page
+changes wait for your Allow. In Act without asking mode, they run at once.
 
 Use **Sign in with AiCoded** to load the provider keys already saved in your
 AiCoded account. You can also paste your own API key for the provider you pick
@@ -13,7 +14,7 @@ DeepSeek, Grok, Together, Cerebras, LLM7, local Ollama, or any
 OpenAI-compatible API). Keys stay in this browser only
 (`chrome.storage.local`) and are sent only to the provider you pick.
 
-## Install (unpacked, version 2.1.0)
+## Install (unpacked, version 2.2.0)
 
 1. Download the extension folder to your computer. Keep all files together
    (`manifest.json`, `background.js`, `content.js`, `lib.js`, `panel.html`,
@@ -101,17 +102,24 @@ Muse, OpenCode, OpenRouter, and others without typing the key again.
 2. Press the **AiCoded Browser Agent** button to open the side panel.
 3. Type what you want in the box at the bottom and press **Enter** (or the
    send button). Use **Shift+Enter** for a new line.
-4. The agent reads the page and works in steps. Each page-changing action
-   shows a card with **Allow** and **Deny** buttons:
-   - **Allow** runs that one action.
-   - **Deny** skips it and tells the agent you said no.
-   - Reading the page and scrolling run without asking.
-   - You can turn off **Ask before actions that change the page** in Settings
-     if you want actions to run right away. Keep it on for safer browsing.
+4. The agent reads the page and works in steps. Below the message box, choose
+   the action mode:
+   - **Ask before actions** (default): each page-changing action shows a card
+     with **Allow** and **Deny** buttons. **Allow** runs that one action.
+     **Deny** skips it and tells the agent you said no. Reading the page and
+     scrolling run without asking.
+   - **Act without asking**: clicks, typing, dropdowns, key presses, and pages
+     run right away. Press **Stop** to end the task. The gold icon in the
+     message box also switches this mode on or off.
+   - The same option is in Settings as **Ask before actions that change the
+     page**. Keep it on for safer browsing.
 5. Press **Stop** at any time to stop the current task. A task also stops when
    you close the side panel.
 6. Press the **+** button for a new chat. Chat history is kept in this browser
    so it is there when you reopen the panel.
+7. A task can use as many steps as it needs. It stops when the job is done or
+   when you press **Stop**. Replies show headings, bold text, lists, links, and
+   code blocks as clean text, without raw Markdown marks.
 
 The pill in the top bar shows the active tab. Press it to refresh it. The
 agent always works on the active tab at the moment it runs a tool, so open the
@@ -141,9 +149,6 @@ search box first, then tell it what to type next.
 | `navigate` | Opens an http/https address in the active tab, or goes back, forward, or reloads. | Yes |
 | `list_tabs` | Lists the open tabs in this window. | No |
 | `open_tab` | Opens an http/https address in a new tab. | Yes |
-
-Each message can use up to 12 model/tool rounds. If the task needs more, send
-"continue".
 
 The agent is instructed not to make purchases, send messages or emails,
 delete data, change account settings, or enter passwords, card numbers, or

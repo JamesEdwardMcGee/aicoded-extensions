@@ -6,7 +6,6 @@
   const SETTINGS_KEY = 'aicoded.browserAgent.settings.v1'
   const CHAT_KEY = 'aicoded.browserAgent.chat.v1'
   const ACCOUNT_KEY = 'aicoded.browserAgent.account.v1'
-  const MAX_STEPS = 12
   const ACCOUNT_POLL_MS = 2500
   const ACCOUNT_POLL_LIMIT = 72
   const DEFAULT_SETTINGS = {
@@ -190,10 +189,25 @@
   function trimApi(list) {
     const items = Array.isArray(list) ? list : []
     if (items.length <= 60) return items.slice()
-    let start = items.length - 50
-    while (start < items.length && items[start].role !== 'user') start += 1
-    if (start >= items.length) return items.slice(-20)
-    return items.slice(start)
+    let lastUser = -1
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      if (items[i] && items[i].role === 'user') {
+        lastUser = i
+        break
+      }
+    }
+    let start = Math.max(0, items.length - 50)
+    while (start < items.length && (!items[start] || items[start].role === 'tool')) start += 1
+    // Start at the first user message at or after the cut so the trimmed
+    // request never begins with an assistant or tool message.
+    let userStart = start
+    while (userStart < items.length && (!items[userStart] || items[userStart].role !== 'user')) userStart += 1
+    if (userStart < items.length) return items.slice(userStart)
+    if (start >= items.length) return lastUser !== -1 ? [items[lastUser]] : items.slice(-1)
+    // A long task with no new user message: keep its opening user message at
+    // the top so many steps can run without losing the user's request.
+    const head = lastUser !== -1 && lastUser < start ? [items[lastUser]] : []
+    return [...head, ...items.slice(start)]
   }
 
   function saveChat() {
@@ -248,8 +262,9 @@
 
   function cacheEls() {
     const ids = [
-      'chat', 'prompt', 'sendBtn', 'stopBtn', 'newChatBtn', 'settingsBtn', 'tabPill', 'tabPillText',
+      'chat', 'prompt', 'sendBtn', 'stopBtn', 'composerNewBtn', 'newChatBtn', 'settingsBtn', 'tabPill', 'tabPillText',
       'statusBanner', 'statusBannerText', 'statusBannerBtn', 'modelHint', 'modelHintText', 'stepHint', 'settingsModal',
+      'actToggleBtn', 'modeBtn', 'modeBtnText', 'modeMenu', 'modeAskBtn', 'modeActBtn', 'composerFootnote',
       'settingsBackdrop', 'closeSettingsBtn', 'providerSelect', 'modelInput', 'modelList', 'keyField',
       'keyFieldLabel', 'keyLink', 'apiKeyInput', 'showKeyBtn', 'baseUrlInput', 'baseHint',
       'askBeforeInput', 'settingsMessage', 'testBtn', 'cancelSettingsBtn', 'saveSettingsBtn', 'toast',
@@ -424,7 +439,10 @@
     wrap.append(
       h('p', {
         class: 'empty-sub',
-        text: 'I can read this tab, click, type, scroll, and open sites. You approve each change before it runs.',
+        text:
+          state.settings.askBeforeActions !== false
+            ? 'I can read this tab, click, type, scroll, and open sites. You approve each change before it runs.'
+            : 'I can read this tab, click, type, scroll, and open sites. Page changes run without asking while this mode is on.',
       })
     )
     const gap = settingsGap(state.settings)
@@ -478,6 +496,136 @@
     return card
   }
 
+  const INLINE_MARKDOWN_SOURCE = '(`[^`\\n]+`|\\*\\*[^*\\n]+\\*\\*|\\*[^*\\n]+\\*|\\[[^\\]\\n]+\\]\\(https?:\\/\\/[^)\\s]+\\))'
+
+  function appendPlainText(parent, value) {
+    // Drop any stray bold marks the model did not close, so they never show raw.
+    const clean = String(value).replace(/\*\*/g, '')
+    if (clean) parent.append(document.createTextNode(clean))
+  }
+
+  function appendInlineMarkdown(parent, text) {
+    const src = String(text == null ? '' : text)
+    // Each call needs its own regex because bold text is parsed recursively.
+    const re = new RegExp(INLINE_MARKDOWN_SOURCE, 'g')
+    let last = 0
+    let match
+    while ((match = re.exec(src))) {
+      if (match.index > last) appendPlainText(parent, src.slice(last, match.index))
+      const token = match[0]
+      if (token.startsWith('`')) {
+        parent.append(h('code', { class: 'md-code', text: token.slice(1, -1) }))
+      } else if (token.startsWith('**')) {
+        const strong = h('strong')
+        appendInlineMarkdown(strong, token.slice(2, -2))
+        parent.append(strong)
+      } else if (token.startsWith('[')) {
+        const link = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(token)
+        if (link) {
+          const a = h('a', { href: link[2], target: '_blank', rel: 'noopener noreferrer' })
+          appendPlainText(a, link[1])
+          parent.append(a)
+        } else appendPlainText(parent, token)
+      } else {
+        const em = h('em')
+        appendInlineMarkdown(em, token.slice(1, -1))
+        parent.append(em)
+      }
+      last = re.lastIndex
+    }
+    if (last < src.length) appendPlainText(parent, src.slice(last))
+  }
+
+  /** Turn the model's Markdown into clean, safe DOM. No raw **, ## or list dashes. */
+  function renderMarkdown(text) {
+    const frag = document.createDocumentFragment()
+    const lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n')
+    const headingRe = /^(#{1,6})\s*(\S.*?)\s*#*$/
+    const bulletRe = /^[-*+•]\s+/
+    const orderedRe = /^\d+[.)]\s+/
+    let paragraph = []
+    const flush = () => {
+      if (paragraph.length === 0) return
+      const p = h('p', { class: 'md-p' })
+      paragraph.forEach((line, index) => {
+        if (index > 0) p.append(h('br'))
+        appendInlineMarkdown(p, line)
+      })
+      frag.append(p)
+      paragraph = []
+    }
+    let i = 0
+    while (i < lines.length) {
+      const rawLine = lines[i]
+      const line = rawLine.trim()
+      if (line.startsWith('```')) {
+        flush()
+        const codeLines = []
+        i += 1
+        while (i < lines.length && !lines[i].trim().startsWith('```')) {
+          codeLines.push(lines[i])
+          i += 1
+        }
+        if (i < lines.length) i += 1
+        const pre = h('pre', { class: 'md-pre' })
+        pre.append(h('code', { text: codeLines.join('\n') }))
+        frag.append(pre)
+        continue
+      }
+      if (!line) {
+        flush()
+        i += 1
+        continue
+      }
+      const heading = headingRe.exec(line)
+      if (heading) {
+        flush()
+        const tag = heading[1].length <= 2 ? 'h3' : 'h4'
+        const el = h(tag, { class: 'md-heading' })
+        appendInlineMarkdown(el, heading[2])
+        frag.append(el)
+        i += 1
+        continue
+      }
+      if (/^([-*_])(\s*\1){2,}\s*$/.test(line)) {
+        flush()
+        frag.append(h('hr', { class: 'md-hr' }))
+        i += 1
+        continue
+      }
+      if (bulletRe.test(line)) {
+        flush()
+        const ul = h('ul', { class: 'md-list' })
+        while (i < lines.length && bulletRe.test(lines[i].trim())) {
+          const li = h('li')
+          appendInlineMarkdown(li, lines[i].trim().replace(bulletRe, ''))
+          ul.append(li)
+          i += 1
+        }
+        frag.append(ul)
+        continue
+      }
+      if (orderedRe.test(line)) {
+        flush()
+        const first = /^(\d+)[.)]/.exec(line)
+        const start = first ? Number(first[1]) : 1
+        const ol = h('ol', { class: 'md-list md-ol', ...(start > 1 ? { start: String(start) } : {}) })
+        while (i < lines.length && orderedRe.test(lines[i].trim())) {
+          const li = h('li')
+          appendInlineMarkdown(li, lines[i].trim().replace(orderedRe, ''))
+          ol.append(li)
+          i += 1
+        }
+        frag.append(ol)
+        continue
+      }
+      paragraph.push(line.replace(/^>\s?/, ''))
+      i += 1
+    }
+    flush()
+    return frag
+  }
+
   function renderDisplayItem(item) {
     if (!item || typeof item !== 'object') return null
     if (item.role === 'user') {
@@ -507,7 +655,11 @@
         if (info) head.append(h('span', { class: 'assistant-tag', text: `${info.label} · ${state.settings.model || 'No model'}` }))
         row.append(head)
       }
-      if (text) row.append(h('div', { class: 'assistant-bubble', text }))
+      if (text) {
+        const bubble = h('div', { class: 'assistant-bubble' })
+        bubble.append(renderMarkdown(text))
+        row.append(bubble)
+      }
       if (hasActions) {
         const list = h('div', { class: 'actions' })
         for (const action of item.actions) {
@@ -691,13 +843,14 @@
       '- Do not make purchases, send messages or emails, delete data, change account settings, or submit payments unless the user clearly asked for that action and confirmed it.',
       '- Never enter passwords, one-time codes, card numbers, government IDs, or API keys unless the user explicitly gave you that value for that field. Never invent credentials or ask the user to paste secrets into chat.',
       '- Ask a short question when the request is ambiguous or an action is risky.',
-      '- The user sees an Allow/Deny prompt before page-changing actions unless they turned it off. If they deny an action, stop and ask what they want instead.',
+      '- The user sees an Allow/Deny prompt before page-changing actions unless Act without asking is on. If they deny an action, stop and ask what they want instead.',
     ].join('\n')
   }
 
   async function runTurn(turn) {
-    for (let step = 1; step <= MAX_STEPS; step += 1) {
-      if (state.stopRequested) return
+    let step = 0
+    while (!state.stopRequested) {
+      step += 1
       state.step = step
       state.workingText = step === 1 ? 'Thinking…' : 'Thinking about what it found…'
       renderChat()
@@ -785,7 +938,7 @@
           continue
         }
 
-        if (EXT.MUTATING.has(name) && turn.ask) {
+        if (EXT.MUTATING.has(name) && state.settings.askBeforeActions !== false) {
           action.status = 'awaiting'
           action.detail = 'Waiting for your approval'
           state.workingText = 'Waiting for your approval…'
@@ -824,7 +977,6 @@
         renderChat()
       }
     }
-    appendNote(`Stopped after ${MAX_STEPS} steps. Ask me to continue if you want more.`)
   }
 
   async function submitPrompt() {
@@ -842,7 +994,6 @@
       model: s.model,
       apiKey: apiKeyFor(s, s.provider),
       baseUrl: s.baseUrl,
-      ask: s.askBeforeActions !== false,
     }
     els.prompt.value = ''
     autoResizePrompt()
@@ -909,19 +1060,37 @@
   function updateComposerUi() {
     if (!els.sendBtn) return
     const busy = state.busy
+    const ask = state.settings.askBeforeActions !== false
     els.sendBtn.hidden = busy
     els.stopBtn.hidden = !busy
     els.stopBtn.disabled = busy && state.stopRequested
     els.sendBtn.disabled = busy || !els.prompt.value.trim()
     els.newChatBtn.disabled = busy
     els.newChatBtn.title = busy ? 'Stop the current task first' : 'New chat'
-    els.stepHint.textContent = busy ? `Step ${Math.min(state.step || 1, MAX_STEPS)} of ${MAX_STEPS}` : ''
+    if (els.composerNewBtn) {
+      els.composerNewBtn.disabled = busy
+      els.composerNewBtn.title = busy ? 'Stop the current task first' : 'New chat'
+    }
+    els.stepHint.textContent = busy ? `Step ${state.step || 1}` : ''
     els.sendBtn.dataset.ready = !busy && els.prompt.value.trim() ? 'true' : 'false'
+    if (els.modeBtn) {
+      els.modeBtnText.textContent = ask ? 'Ask before actions' : 'Act without asking'
+      els.modeBtn.classList.toggle('is-act', !ask)
+      els.modeBtn.setAttribute('aria-label', `Action mode: ${ask ? 'Ask before actions' : 'Act without asking'}`)
+      els.actToggleBtn.classList.toggle('is-active', !ask)
+      els.actToggleBtn.setAttribute('aria-pressed', ask ? 'false' : 'true')
+      els.actToggleBtn.title = ask ? 'Act without asking: off' : 'Act without asking: on'
+      els.modeAskBtn.setAttribute('aria-checked', ask ? 'true' : 'false')
+      els.modeActBtn.setAttribute('aria-checked', ask ? 'false' : 'true')
+      els.composerFootnote.textContent = ask
+        ? 'Browser actions wait for your Allow. AI models can make mistakes.'
+        : 'Act without asking is on. Page changes run without Allow. AI models can make mistakes.'
+    }
     const gap = settingsGap(state.settings)
     els.prompt.placeholder = gap
       ? 'Sign in or add a key to start…'
       : state.display.length === 0
-        ? 'Ask anything…'
+        ? 'How can I help you today?'
         : 'Message AiCoded…'
   }
 
@@ -930,8 +1099,10 @@
     const info = EXT.getProvider(state.settings.provider)
     els.statusBanner.hidden = !gap || state.display.length === 0
     els.statusBannerText.textContent = gap || ''
-    els.modelHintText.textContent = info ? `${info.label} · ${state.settings.model || 'No model'}` : 'Choose an API in Settings'
-    els.modelHint.title = gap || 'Change API, model, or key'
+    els.modelHintText.textContent = info ? state.settings.model || info.label : 'Choose API'
+    els.modelHint.title = info
+      ? `${gap ? `${gap} ` : ''}${info.label} · ${state.settings.model || 'No model'} — Change API, model, or key`
+      : 'Choose an API in Settings'
     els.modelHint.classList.toggle('ready', !gap)
     updateComposerUi()
   }
@@ -1225,7 +1396,58 @@
     hideSettingsMessage()
   }
 
+  function setModeMenuOpen(open, restoreFocus) {
+    if (!els.modeMenu || !els.modeBtn) return
+    const wasOpen = !els.modeMenu.hidden
+    els.modeMenu.hidden = !open
+    els.modeBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+    if (open && !wasOpen) {
+      const checked = state.settings.askBeforeActions !== false ? els.modeAskBtn : els.modeActBtn
+      window.setTimeout(() => {
+        if (els.modeMenu.hidden) return
+        try {
+          checked.focus()
+        } catch {
+          // Ignore focus failures.
+        }
+      }, 0)
+    } else if (!open && restoreFocus) {
+      try {
+        els.modeBtn.focus()
+      } catch {
+        // Ignore focus failures.
+      }
+    }
+  }
+
+  async function setAskBeforeActions(ask) {
+    const value = ask !== false
+    const current = state.settings.askBeforeActions !== false
+    setModeMenuOpen(false)
+    if (current === value) {
+      updateComposerUi()
+      if (els.prompt) els.prompt.focus()
+      return
+    }
+    state.settings = normalizeSettings({ ...state.settings, askBeforeActions: value })
+    if (els.settingsModal && !els.settingsModal.hidden) els.askBeforeInput.checked = value
+    updateSettingsUi()
+    if (state.display.length === 0) renderChat()
+    try {
+      await chrome.storage.local.set({ [SETTINGS_KEY]: state.settings })
+    } catch {
+      // Keep the mode for this panel session.
+    }
+    showToast(
+      value
+        ? 'Ask before actions is on. Page changes wait for your Allow.'
+        : 'Act without asking is on. Page changes run without Allow.'
+    )
+    if (els.prompt) els.prompt.focus()
+  }
+
   function openSettings() {
+    setModeMenuOpen(false)
     populateSettingsForm()
     updateAccountUi()
     els.settingsModal.hidden = false
@@ -1351,10 +1573,49 @@
     els.sendBtn.addEventListener('click', () => void submitPrompt())
     els.stopBtn.addEventListener('click', stopTurn)
     els.newChatBtn.addEventListener('click', newChat)
+    els.composerNewBtn.addEventListener('click', newChat)
     els.settingsBtn.addEventListener('click', openSettings)
     els.modelHint.addEventListener('click', openSettings)
     els.statusBannerBtn.addEventListener('click', openSettings)
     els.tabPill.addEventListener('click', () => void refreshActiveTab())
+    els.modeBtn.addEventListener('click', (event) => {
+      event.stopPropagation()
+      setModeMenuOpen(els.modeMenu.hidden)
+    })
+    els.modeBtn.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+      event.preventDefault()
+      if (els.modeMenu.hidden) setModeMenuOpen(true)
+      const ask = state.settings.askBeforeActions !== false
+      const target = event.key === 'ArrowDown' ? (ask ? els.modeAskBtn : els.modeActBtn) : els.modeActBtn
+      window.setTimeout(() => {
+        try {
+          target.focus()
+        } catch {
+          // Ignore focus failures.
+        }
+      }, 0)
+    })
+    els.modeMenu.addEventListener('click', (event) => event.stopPropagation())
+    els.modeMenu.addEventListener('keydown', (event) => {
+      const options = [els.modeAskBtn, els.modeActBtn]
+      const current = options.indexOf(document.activeElement)
+      let next = -1
+      if (event.key === 'ArrowDown') next = current < 0 ? 0 : (current + 1) % options.length
+      else if (event.key === 'ArrowUp') next = current <= 0 ? options.length - 1 : current - 1
+      else if (event.key === 'Home') next = 0
+      else if (event.key === 'End') next = options.length - 1
+      if (next < 0) return
+      event.preventDefault()
+      try {
+        options[next].focus()
+      } catch {
+        // Ignore focus failures.
+      }
+    })
+    els.modeAskBtn.addEventListener('click', () => void setAskBeforeActions(true))
+    els.modeActBtn.addEventListener('click', () => void setAskBeforeActions(false))
+    els.actToggleBtn.addEventListener('click', () => void setAskBeforeActions(state.settings.askBeforeActions === false))
 
     els.prompt.addEventListener('input', () => {
       autoResizePrompt()
@@ -1384,8 +1645,21 @@
       }
     })
 
+    document.addEventListener('click', (event) => {
+      if (!els.modeMenu || els.modeMenu.hidden) return
+      if (els.modeBtn.contains(event.target) || els.modeMenu.contains(event.target)) return
+      const restore = els.modeMenu.contains(document.activeElement) || document.activeElement === document.body
+      setModeMenuOpen(false, restore)
+    })
+
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !els.settingsModal.hidden) {
+      if (event.key !== 'Escape') return
+      if (els.modeMenu && !els.modeMenu.hidden) {
+        event.preventDefault()
+        setModeMenuOpen(false, true)
+        return
+      }
+      if (!els.settingsModal.hidden) {
         event.preventDefault()
         closeSettings()
       }
