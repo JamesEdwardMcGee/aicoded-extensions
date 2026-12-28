@@ -242,6 +242,148 @@
   ]
 
   const MUTATING = new Set(['click', 'type_text', 'select_option', 'press_key', 'navigate', 'open_tab'])
+  const READ_ONLY_TOOLS = new Set(['read_page', 'list_tabs', 'scroll'])
+
+  /** Three approval modes: auto approves everything, normal asks for harder actions, manual asks for every action. */
+  const APPROVAL_MODES = {
+    auto: {
+      id: 'auto',
+      label: 'Auto mode',
+      sub: 'Approve every action automatically. No Allow cards. Stop still works.',
+      footer: 'Auto mode approves every action. Press Stop at any time. AI models can make mistakes.',
+      toast: 'Auto mode is on. Every action is approved automatically.',
+      prompt:
+        'Every tool action is approved automatically. Still avoid risky actions unless the user asked for them, and check the page before acting.',
+    },
+    normal: {
+      id: 'normal',
+      label: 'Normal mode',
+      sub: 'Routine steps run. Harder actions wait for your Allow.',
+      footer: 'Normal mode runs routine steps and asks before harder actions. AI models can make mistakes.',
+      toast: 'Normal mode is on. Routine steps run; harder actions wait for your Allow.',
+      prompt:
+        'Routine steps run automatically. Harder actions (paying, sending or publishing, deleting, account or security changes, passwords or card data, submitting forms, and Enter key presses) wait for the user to press Allow. If they deny an action, stop and ask what they want instead.',
+    },
+    manual: {
+      id: 'manual',
+      label: 'Manual mode',
+      sub: 'Every action waits for your Allow, including reading the page.',
+      footer: 'Manual mode asks before every action. AI models can make mistakes.',
+      toast: 'Manual mode is on. Every action waits for your Allow.',
+      prompt:
+        'Every action waits for the user to press Allow, including reading the page and scrolling. If they deny an action, stop and ask what they want instead.',
+    },
+  }
+  const APPROVAL_MODE_ORDER = ['auto', 'normal', 'manual']
+
+  /** Old settings only had askBeforeActions. false => Auto, true => Manual, nothing saved => Normal. */
+  function normalizeApprovalMode(mode, legacyAskBeforeActions) {
+    if (typeof mode === 'string' && Object.prototype.hasOwnProperty.call(APPROVAL_MODES, mode)) return mode
+    if (legacyAskBeforeActions === false) return 'auto'
+    if (legacyAskBeforeActions === true) return 'manual'
+    return 'normal'
+  }
+
+  // Harder actions that Normal mode asks about. Auto approves them; Manual asks about everything.
+  const HARD_RULES = [
+    {
+      re: /\b(buy|purchase|pay|payments?|checkout|check out|place(?:\s+\w+){0,3}\s+order|complete(?:\s+\w+){0,3}\s+order|confirm(?:\s+\w+){0,3}\s+order|subscribe|billing|add(?:\s+a)?\s+(?:card|payment)|bank\s+transfer|send\s+money|withdraw|donate)\b/i,
+      reason: 'It may spend money or change billing.',
+    },
+    {
+      re: /\b(send|submit|publish|post|tweet|reply|comment|share|invite|contact|email\s+us|message\s+(?:seller|buyer|host|support|us))\b/i,
+      reason: 'It may send or publish something.',
+    },
+    {
+      re: /\b(delete|remove|erase|discard|trash|clear\s+all|reset|unsubscribe|deactivate|close(?:\s+my)?\s+account|log\s*out|sign\s*out|disconnect|revoke|block|report|cancel(?:\s+\w+){0,3}\s+(?:account|subscription|order|booking))\b/i,
+      reason: 'It may delete data or change an account.',
+    },
+    {
+      re: /\b(grant\s+access|allow\s+access|manage\s+access|permissions?|authorize|verify(?:\s+\w+){0,3}\s+identity|verify\s+it'?s\s+you|identity\s+verification|two[-\s]?factor|2fa|change\s+password|reset\s+password|security\s+settings|passkeys?)\b/i,
+      reason: 'It may change account access or security.',
+    },
+  ]
+  // Words like "Email" or "Message" are only risky on buttons/links (for example "Email us" or "Message seller").
+  const SEND_BUTTON_RE = /\b(email|message)\b/i
+  const SENSITIVE_FIELD_RE = /\b(password|passcode|one[-\s]?time|otp|verification\s+code|security\s+code|cvv|cvc|card\s+number|credit\s+card|debit\s+card|card\s+details|ssn|social\s+security|passport|api\s+key|secret|recovery\s+code)\b/i
+  const SENSITIVE_VALUE_RE = /\b(?:\d[ -]?){13,19}\b|\b\d{3}-\d{2}-\d{4}\b/
+
+  function elementMeta(args, labels) {
+    if (!args || !args.id || !labels || typeof labels.get !== 'function') return {}
+    const hit = labels.get(String(args.id))
+    return hit && typeof hit === 'object' ? hit : {}
+  }
+
+  function hardRuleFor(text) {
+    for (const rule of HARD_RULES) {
+      if (rule.re.test(text)) return rule
+    }
+    return null
+  }
+
+  function hardReasonFor(name, args, labels) {
+    const a = args && typeof args === 'object' ? args : {}
+    const meta = elementMeta(a, labels)
+    const target = [meta.label, meta.placeholder, meta.tag, a.selector].filter((v) => typeof v === 'string' && v.trim()).join(' ')
+
+    if (name === 'type_text') {
+      const textValue = String(a.text == null ? '' : a.text)
+      const type = typeof meta.type === 'string' ? meta.type.toLowerCase() : ''
+      if (type === 'password' || SENSITIVE_FIELD_RE.test(target) || SENSITIVE_VALUE_RE.test(textValue)) {
+        return 'It may type a password, card number, or one-time code.'
+      }
+      if (a.submit === true) return 'It may submit a form or send a message.'
+      return ''
+    }
+    if (name === 'press_key') {
+      const key = String(a.key || '').trim().toLowerCase()
+      if (key === 'enter' || key === 'return' || key === 'numpadenter') return 'Pressing Enter may submit a form or send a message.'
+      return ''
+    }
+    if (name === 'navigate' || name === 'open_tab') {
+      const url = String(a.url || '').trim()
+      if (url && !/^https?:\/\//i.test(url)) return 'It may open an unusual or unsafe address.'
+      return ''
+    }
+    if (name === 'click' || name === 'select_option') {
+      const text = `${target} ${name === 'select_option' ? String(a.value || '') : ''}`
+      if (SENSITIVE_FIELD_RE.test(text)) return 'It may touch a password, payment, or security field.'
+      const tag = typeof meta.tag === 'string' ? meta.tag.toLowerCase() : ''
+      const type = typeof meta.type === 'string' ? meta.type.toLowerCase() : ''
+      const role = typeof meta.role === 'string' ? meta.role.toLowerCase() : ''
+      const isButtonish = tag === 'button' || tag === 'a' || tag === 'select' || role === 'button' || type === 'submit' || type === 'button'
+      if (isButtonish && SEND_BUTTON_RE.test(text)) return 'It may send or publish something.'
+      const rule = hardRuleFor(text)
+      return rule ? rule.reason : ''
+    }
+    return ''
+  }
+
+  /**
+   * Decide if one tool action needs an Allow card.
+   * - auto: never asks.
+   * - normal: asks only for harder actions (safe and routine steps run right away).
+   * - manual: asks for every action, including reading the page and scrolling.
+   */
+  function approvalDecision({ mode, name, args, labels } = {}) {
+    const safeMode = normalizeApprovalMode(mode)
+    const tool = String(name || '')
+    const risk = READ_ONLY_TOOLS.has(tool) ? 'safe' : 'routine'
+    const hardReason = hardReasonFor(tool, args, labels)
+    const finalRisk = hardReason ? 'hard' : risk
+
+    if (safeMode === 'auto') return { required: false, risk: finalRisk, reason: '' }
+    if (safeMode === 'manual') {
+      const extra = hardReason || (finalRisk === 'safe' ? 'This includes reading the page and scrolling.' : '')
+      return {
+        required: true,
+        risk: finalRisk,
+        reason: extra ? `Manual mode asks before every action. ${extra}` : 'Manual mode asks before every action.',
+      }
+    }
+    if (finalRisk === 'hard') return { required: true, risk: 'hard', reason: hardReason || 'Normal mode asks before harder actions.' }
+    return { required: false, risk: finalRisk, reason: '' }
+  }
 
   function getProvider(id) {
     return Object.prototype.hasOwnProperty.call(PROVIDERS, id) ? PROVIDERS[id] : null
@@ -680,6 +822,11 @@
     PROVIDERS,
     TOOLS,
     MUTATING,
+    READ_ONLY_TOOLS,
+    APPROVAL_MODES,
+    APPROVAL_MODE_ORDER,
+    normalizeApprovalMode,
+    approvalDecision,
     RESTRICTED_URL_RE,
     getProvider,
     defaultBaseUrl,
