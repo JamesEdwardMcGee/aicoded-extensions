@@ -2,10 +2,23 @@
 
 The AiCoded side panel for Chrome and Edge. It matches the AiCoded web app
 look: the orb logo (also the toolbar icon), glass top bar and composer, round
-icon buttons, pill chips, a blue accent for Ask mode, and a gold accent for
-Act without asking mode. It can read the page you are on, click, type, scroll,
-choose options, press keys, and open pages in your browser. In Ask mode, page
-changes wait for your Allow. In Act without asking mode, they run at once.
+icon buttons, pill chips, a blue accent for Normal mode, a gold accent for
+Auto mode, and a neutral accent for Manual mode. It can read the page you are
+on, click, type, scroll, choose options, press keys, and open pages in your
+browser. There are three approval modes:
+
+- **Auto mode** approves every action automatically. No Allow cards appear.
+  **Stop** still stops the task.
+- **Normal mode** (default) runs routine steps right away and asks for your
+  Allow before harder actions: paying, sending or publishing, deleting,
+  account or security changes, passwords or card data, submitting forms, Enter
+  key presses, and unusual addresses.
+- **Manual mode** asks for your Allow before every action, including reading
+  the page and scrolling.
+
+A task has **no step limit** in any mode. The agent keeps working in rounds
+until the task is done or you press **Stop**. The step counter is for display
+only.
 
 Use **Sign in with AiCoded** to load the provider keys already saved in your
 AiCoded account. You can also paste your own API key for the provider you pick
@@ -14,15 +27,16 @@ DeepSeek, Grok, Together, Cerebras, LLM7, local Ollama, or any
 OpenAI-compatible API). Keys stay in this browser only
 (`chrome.storage.local`) and are sent only to the provider you pick.
 
-## Install (unpacked, version 2.2.0)
+## Install (unpacked, version 2.3.0)
 
 1. Download the extension folder to your computer. Keep all files together
    (`manifest.json`, `background.js`, `content.js`, `lib.js`, `panel.html`,
    `panel.css`, `panel.js`, and the `icons` and `fonts` folders).
    **If you download the GitHub ZIP:** extract it, then use the `browser`
-   folder inside `aicoded-extensions-main`. Do not select
-   `aicoded-extensions-main` itself. That top folder has no `manifest.json`,
-   and Chrome shows “Manifest file is missing or unreadable”.
+   folder inside the extracted folder (`aicoded-extensions-main` for the main
+   branch ZIP, or `aicoded-extensions-2.3.0` for the v2.3.0 release ZIP). Do
+   not select that top folder itself. It has no `manifest.json`, and Chrome
+   shows “Manifest file is missing or unreadable”.
 2. Open `chrome://extensions` in Chrome, or `edge://extensions` in Edge.
 3. Turn on **Developer mode** (top right in Chrome).
 4. Press **Load unpacked** and select the extension folder: `browser` in a
@@ -102,24 +116,35 @@ Muse, OpenCode, OpenRouter, and others without typing the key again.
 2. Press the **AiCoded Browser Agent** button to open the side panel.
 3. Type what you want in the box at the bottom and press **Enter** (or the
    send button). Use **Shift+Enter** for a new line.
-4. The agent reads the page and works in steps. Below the message box, choose
-   the action mode:
-   - **Ask before actions** (default): each page-changing action shows a card
-     with **Allow** and **Deny** buttons. **Allow** runs that one action.
-     **Deny** skips it and tells the agent you said no. Reading the page and
-     scrolling run without asking.
-   - **Act without asking**: clicks, typing, dropdowns, key presses, and pages
-     run right away. Press **Stop** to end the task. The gold icon in the
-     message box also switches this mode on or off.
-   - The same option is in Settings as **Ask before actions that change the
-     page**. Keep it on for safer browsing.
+4. The agent reads the page and works in steps. There is no limit on steps.
+   Below the message box, choose the action mode from the mode button, or
+   press the double-arrow icon beside the box to open the same menu:
+   - **Auto mode**: every action is approved automatically, with no Allow
+     cards. Press **Stop** to end the task.
+   - **Normal mode** (default): routine steps run right away, such as reading
+     the page, scrolling, clicking ordinary links and buttons, typing into
+     normal fields, choosing options, navigating, and opening tabs. Harder
+     actions show a card with **Allow** and **Deny** buttons and the reason it
+     needs approval. Harder actions are payments or billing, sending or
+     publishing, deleting or resetting or signing out, account or security
+     changes, typing passwords or card numbers or one-time codes, submitting
+     forms, pressing Enter, and unusual non-http(s) addresses. **Allow** runs
+     that one action. **Deny** skips it and tells the agent you said no.
+   - **Manual mode**: every action waits for your **Allow**, including reading
+     the page and scrolling.
+   - The same three choices are in Settings under **Action approval mode**.
+     Updates keep your old choice: old **Ask before actions** becomes
+     **Manual mode**, old **Act without asking** becomes **Auto mode**, and a
+     fresh install starts in **Normal mode**.
 5. Press **Stop** at any time to stop the current task. A task also stops when
    you close the side panel.
 6. Press the **+** button for a new chat. Chat history is kept in this browser
    so it is there when you reopen the panel.
-7. A task can use as many steps as it needs. It stops when the job is done or
-   when you press **Stop**. Replies show headings, bold text, lists, links, and
-   code blocks as clean text, without raw Markdown marks.
+7. There is **no step limit** in any mode. While the agent works, the counter
+   reads `Step N · no limit`; when idle it reads `No step limit`. The task
+   stops only when the job is done, an error stops it, or you press **Stop**.
+   Replies show headings, bold text, lists, links, and code blocks as clean
+   text, without raw Markdown marks.
 
 The pill in the top bar shows the active tab. Press it to refresh it. The
 agent always works on the active tab at the moment it runs a tool, so open the
@@ -138,23 +163,31 @@ search box first, then tell it what to type next.
 
 ## Tools the agent can use
 
-| Tool | What it does | Asks first? |
-| --- | --- | --- |
-| `read_page` | Reads the page title, URL, visible text, and interactive element ids. | No |
-| `click` | Clicks an element by its `read_page` id or a CSS selector. | Yes |
-| `type_text` | Types into a field and can press Enter to submit. | Yes |
-| `select_option` | Chooses an item in a dropdown. | Yes |
-| `press_key` | Presses Enter, Escape, Tab, arrows, and similar keys. | Yes |
-| `scroll` | Scrolls up, down, top, or bottom. | No |
-| `navigate` | Opens an http/https address in the active tab, or goes back, forward, or reloads. | Yes |
-| `list_tabs` | Lists the open tabs in this window. | No |
-| `open_tab` | Opens an http/https address in a new tab. | Yes |
+| Tool | What it does | Auto mode | Normal mode | Manual mode |
+| --- | --- | --- | --- | --- |
+| `read_page` | Reads the page title, URL, visible text, and interactive element ids. | Runs | Runs | Asks |
+| `click` | Clicks an element by its `read_page` id or a CSS selector. | Runs | Runs; asks for hard labels | Asks |
+| `type_text` | Types into a field and can press Enter to submit. | Runs | Runs; asks for sensitive fields, card data, or submit | Asks |
+| `select_option` | Chooses an item in a dropdown. | Runs | Runs; asks for hard labels | Asks |
+| `press_key` | Presses Enter, Escape, Tab, arrows, and similar keys. | Runs | Runs; asks for Enter | Asks |
+| `scroll` | Scrolls up, down, top, or bottom. | Runs | Runs | Asks |
+| `navigate` | Opens an http/https address in the active tab, or goes back, forward, or reloads. | Runs | Runs; asks for unusual addresses | Asks |
+| `list_tabs` | Lists the open tabs in this window. | Runs | Runs | Asks |
+| `open_tab` | Opens an http/https address in a new tab. | Runs | Runs; asks for unusual addresses | Asks |
+
+In Normal mode, hard labels and targets include payment or billing words,
+sending or publishing words, deleting or removing or signing out, account or
+security changes, password or payment or one-time-code fields, card-number
+values, form submit, and Enter/Return key presses. Auto mode asks nothing and
+still lets you press **Stop**. Manual mode asks before every action, including
+read-only ones.
 
 The agent is instructed not to make purchases, send messages or emails,
 delete data, change account settings, or enter passwords, card numbers, or
-one-time codes unless you clearly ask and confirm. The Allow/Deny prompt is a
-second check before actions run, but you are still responsible for what you
-approve.
+one-time codes unless you clearly ask and confirm. In Normal and Manual mode
+the Allow/Deny prompt is a second check before harder actions run, but you are
+still responsible for what you approve. Auto mode runs actions without that
+check, so use it only for tasks and sites you trust.
 
 ## Troubleshooting
 
@@ -183,8 +216,8 @@ approve.
   the active tab, and reads saved keys from your signed-in AiCoded account.
 - `content.js` – Runs on web pages: reads the page and performs page actions.
 - `lib.js` – Provider list, request building (chat and Responses APIs), tool
-  definitions, friendly error messages, and local key vault unlock. Shared by
-  the panel and worker.
+  definitions, approval mode policy (Auto, Normal, Manual), friendly error
+  messages, and local key vault unlock. Shared by the panel and worker.
 - `panel.html`, `panel.css`, `panel.js` – Side panel interface and agent loop.
 - `icons/` – Toolbar and extension icons.
 - `fonts/` – Bundled Inter and JetBrains Mono fonts (SIL Open Font License)
