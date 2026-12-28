@@ -1,15 +1,17 @@
 # AiCoded Extensions
 
-Extensions that put [AiCoded](https://aicoded.co.uk) beside your work.
+Extensions that put [AiCoded](https://aicoded.co.uk) beside you at work.
 
 - [`browser/`](browser/README.md): Chrome and Edge side-panel extension
-  (Manifest V3, version 2.2.0). It matches the AiCoded web app look, can sign
+  (Manifest V3, version 2.3.0). It matches the AiCoded web app look, can sign
   in with your AiCoded account to load saved provider keys (or unlock the
-  AiCoded key vault locally), and can read and control the active browser tab
-  after you approve actions or in Act without asking mode. Load it unpacked
-  from `chrome://extensions`: select the `browser` subfolder (the one that
-  contains `manifest.json`), not the top `aicoded-extensions-main` folder from
-  a ZIP.
+  AiCoded key vault locally), and can read and control the active browser tab.
+  It has no step limit and three approval modes: Auto (approves every action),
+  Normal (runs routine steps and asks before harder actions), and Manual (asks
+  before every action). Load it unpacked from `chrome://extensions`: select
+  the `browser` subfolder inside the extracted ZIP (the one that contains
+  `manifest.json`), not the top `aicoded-extensions-main` or
+  `aicoded-extensions-2.3.0` folder.
 - [`vscode/`](vscode/README.md): VS Code extension with a side panel and an
   editor tab. Package it with `npx @vscode/vsce package`.
 

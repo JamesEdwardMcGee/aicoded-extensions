@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AiCoded Browser Agent",
   "short_name": "AiCoded Agent",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "An AI agent in your side panel that can read, click, type, scroll, and open pages in your browser.",
   "minimum_chrome_version": "116",
   "icons": {
