@@ -12,7 +12,7 @@
     provider: 'openrouter',
     model: 'openrouter/free',
     baseUrl: '',
-    askBeforeActions: true,
+    approvalMode: 'normal',
     keys: {},
   }
   const SUGGESTIONS = [
@@ -83,6 +83,20 @@
 
   function apiKeyFor(settings, provider) {
     return String((settings && settings.keys && settings.keys[provider]) || '').trim()
+  }
+
+  function modeOptionBtn(id) {
+    const cap = id.charAt(0).toUpperCase() + id.slice(1)
+    return els[`mode${cap}Btn`]
+  }
+
+  function modeRadioInput(id) {
+    const cap = id.charAt(0).toUpperCase() + id.slice(1)
+    return els[`mode${cap}Input`]
+  }
+
+  function currentModeInfo() {
+    return EXT.APPROVAL_MODES[state.settings.approvalMode] || EXT.APPROVAL_MODES.normal
   }
 
   function normalizeAccount(raw) {
@@ -170,7 +184,7 @@
       model:
         typeof r.model === 'string' && r.model.trim() ? r.model.trim().slice(0, 120) : info.models[0] || '',
       baseUrl: typeof r.baseUrl === 'string' ? r.baseUrl.trim().slice(0, 500) : '',
-      askBeforeActions: r.askBeforeActions !== false,
+      approvalMode: EXT.normalizeApprovalMode(r.approvalMode, r.askBeforeActions),
       keys,
     }
   }
@@ -264,10 +278,10 @@
     const ids = [
       'chat', 'prompt', 'sendBtn', 'stopBtn', 'composerNewBtn', 'newChatBtn', 'settingsBtn', 'tabPill', 'tabPillText',
       'statusBanner', 'statusBannerText', 'statusBannerBtn', 'modelHint', 'modelHintText', 'stepHint', 'settingsModal',
-      'actToggleBtn', 'modeBtn', 'modeBtnText', 'modeMenu', 'modeAskBtn', 'modeActBtn', 'composerFootnote',
+      'actToggleBtn', 'modeBtn', 'modeBtnText', 'modeMenu', 'modeAutoBtn', 'modeNormalBtn', 'modeManualBtn', 'composerFootnote',
       'settingsBackdrop', 'closeSettingsBtn', 'providerSelect', 'modelInput', 'modelList', 'keyField',
       'keyFieldLabel', 'keyLink', 'apiKeyInput', 'showKeyBtn', 'baseUrlInput', 'baseHint',
-      'askBeforeInput', 'settingsMessage', 'testBtn', 'cancelSettingsBtn', 'saveSettingsBtn', 'toast',
+      'modeAutoInput', 'modeNormalInput', 'modeManualInput', 'settingsMessage', 'testBtn', 'cancelSettingsBtn', 'saveSettingsBtn', 'toast',
       'topbarTitle', 'suggestions', 'composerBox', 'accountDetail', 'accountConnectBtn',
       'accountVault', 'vaultPassphrase', 'vaultUnlockBtn', 'accountMessage', 'accountForgetBtn',
     ]
@@ -439,10 +453,7 @@
     wrap.append(
       h('p', {
         class: 'empty-sub',
-        text:
-          state.settings.askBeforeActions !== false
-            ? 'I can read this tab, click, type, scroll, and open sites. You approve each change before it runs.'
-            : 'I can read this tab, click, type, scroll, and open sites. Page changes run without asking while this mode is on.',
+        text: `I can read this tab, click, type, scroll, and open sites. ${currentModeInfo().sub}`,
       })
     )
     const gap = settingsGap(state.settings)
@@ -482,7 +493,7 @@
     const body = h('div', { class: 'action-body' })
     body.append(h('div', { class: 'action-summary', text: action.summary || action.name || 'Action' }))
     if (awaiting) {
-      body.append(h('div', { class: 'action-sub', text: 'Allow this action on the current tab?' }))
+      body.append(h('div', { class: 'action-sub', text: action.awaitReason || 'Allow this action on the current tab?' }))
       const buttons = h('div', { class: 'approval-actions' })
       buttons.append(
         h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Allow', on: { click: () => resolveApproval(true) } }),
@@ -780,6 +791,9 @@
         state.labels.set(String(el.id), {
           label: typeof el.label === 'string' ? el.label : '',
           tag: typeof el.tag === 'string' ? el.tag : '',
+          type: typeof el.type === 'string' ? el.type : '',
+          placeholder: typeof el.placeholder === 'string' ? el.placeholder : '',
+          role: typeof el.role === 'string' ? el.role : '',
         })
       }
     }
@@ -820,6 +834,7 @@
   /* ── Provider turn loop ────────────────────────────────────────── */
 
   function buildSystemPrompt(tab) {
+    const modeInfo = currentModeInfo()
     const tabLine = tab
       ? `The active tab when this turn started: "${tab.title || 'Untitled page'}" at ${tab.url || 'unknown address'}.`
       : 'No active tab details are available. Use list_tabs or read_page to see the current page.'
@@ -843,11 +858,14 @@
       '- Do not make purchases, send messages or emails, delete data, change account settings, or submit payments unless the user clearly asked for that action and confirmed it.',
       '- Never enter passwords, one-time codes, card numbers, government IDs, or API keys unless the user explicitly gave you that value for that field. Never invent credentials or ask the user to paste secrets into chat.',
       '- Ask a short question when the request is ambiguous or an action is risky.',
-      '- The user sees an Allow/Deny prompt before page-changing actions unless Act without asking is on. If they deny an action, stop and ask what they want instead.',
+      `- Approval mode: ${modeInfo.label}. ${modeInfo.prompt}`,
+      '- If the user denies an action, stop and ask what they want instead.',
     ].join('\n')
   }
 
   async function runTurn(turn) {
+    // No step limit on purpose: the agent keeps working in rounds until it finishes,
+    // the user presses Stop, or an error stops the task. The step counter is display only.
     let step = 0
     while (!state.stopRequested) {
       step += 1
@@ -856,6 +874,10 @@
       renderChat()
       updateComposerUi()
 
+      // Keep memory and rendering bounded on very long runs without adding a step limit.
+      // trimApi keeps the opening user request plus recent turns.
+      if (state.api.length > 60) state.api = trimApi(state.api)
+      if (state.display.length > 200) state.display = state.display.slice(-200)
       const messages = [{ role: 'system', content: buildSystemPrompt(state.activeTab) }, ...trimApi(state.api)]
       const requestId = `req_${uid()}`
       state.activeRequestId = requestId
@@ -938,8 +960,16 @@
           continue
         }
 
-        if (EXT.MUTATING.has(name) && state.settings.askBeforeActions !== false) {
+        // Auto approves everything, Normal asks only for harder actions, Manual asks for every action.
+        const decision = EXT.approvalDecision({
+          mode: state.settings.approvalMode,
+          name,
+          args,
+          labels: state.labels,
+        })
+        if (decision.required) {
           action.status = 'awaiting'
+          action.awaitReason = decision.reason || 'Allow this action on the current tab?'
           action.detail = 'Waiting for your approval'
           state.workingText = 'Waiting for your approval…'
           renderChat(true)
@@ -1060,7 +1090,8 @@
   function updateComposerUi() {
     if (!els.sendBtn) return
     const busy = state.busy
-    const ask = state.settings.askBeforeActions !== false
+    const modeId = state.settings.approvalMode
+    const modeInfo = currentModeInfo()
     els.sendBtn.hidden = busy
     els.stopBtn.hidden = !busy
     els.stopBtn.disabled = busy && state.stopRequested
@@ -1071,20 +1102,25 @@
       els.composerNewBtn.disabled = busy
       els.composerNewBtn.title = busy ? 'Stop the current task first' : 'New chat'
     }
-    els.stepHint.textContent = busy ? `Step ${state.step || 1}` : ''
+    // The step count is display only. There is no maximum number of steps.
+    els.stepHint.textContent = busy ? `Step ${state.step || 1} · no limit` : 'No step limit'
+    els.stepHint.title = 'No step limit: the agent keeps going until the task is done or you press Stop.'
     els.sendBtn.dataset.ready = !busy && els.prompt.value.trim() ? 'true' : 'false'
     if (els.modeBtn) {
-      els.modeBtnText.textContent = ask ? 'Ask before actions' : 'Act without asking'
-      els.modeBtn.classList.toggle('is-act', !ask)
-      els.modeBtn.setAttribute('aria-label', `Action mode: ${ask ? 'Ask before actions' : 'Act without asking'}`)
-      els.actToggleBtn.classList.toggle('is-active', !ask)
-      els.actToggleBtn.setAttribute('aria-pressed', ask ? 'false' : 'true')
-      els.actToggleBtn.title = ask ? 'Act without asking: off' : 'Act without asking: on'
-      els.modeAskBtn.setAttribute('aria-checked', ask ? 'true' : 'false')
-      els.modeActBtn.setAttribute('aria-checked', ask ? 'false' : 'true')
-      els.composerFootnote.textContent = ask
-        ? 'Browser actions wait for your Allow. AI models can make mistakes.'
-        : 'Act without asking is on. Page changes run without Allow. AI models can make mistakes.'
+      els.modeBtnText.textContent = modeInfo.label
+      els.modeBtn.classList.toggle('is-act', modeId === 'auto')
+      els.modeBtn.classList.toggle('is-normal', modeId === 'normal')
+      els.modeBtn.setAttribute('aria-label', `Action mode: ${modeInfo.label}. ${modeInfo.sub}`)
+      els.modeBtn.title = `Action mode: ${modeInfo.label}. Click to choose Auto, Normal, or Manual.`
+      els.actToggleBtn.classList.toggle('is-active', modeId === 'auto')
+      els.actToggleBtn.setAttribute('aria-expanded', els.modeMenu && !els.modeMenu.hidden ? 'true' : 'false')
+      els.actToggleBtn.setAttribute('aria-label', `Action mode: ${modeInfo.label}. Open the mode menu.`)
+      els.actToggleBtn.title = `Action mode: ${modeInfo.label}. Open the mode menu.`
+      for (const id of EXT.APPROVAL_MODE_ORDER) {
+        const option = modeOptionBtn(id)
+        if (option) option.setAttribute('aria-checked', modeId === id ? 'true' : 'false')
+      }
+      els.composerFootnote.textContent = modeInfo.footer
     }
     const gap = settingsGap(state.settings)
     els.prompt.placeholder = gap
@@ -1391,7 +1427,10 @@
     els.showKeyBtn.textContent = 'Show'
     els.showKeyBtn.setAttribute('aria-label', 'Show API key')
     els.baseUrlInput.value = state.settings.baseUrl || ''
-    els.askBeforeInput.checked = state.settings.askBeforeActions !== false
+    for (const id of EXT.APPROVAL_MODE_ORDER) {
+      const input = modeRadioInput(id)
+      if (input) input.checked = state.settings.approvalMode === id
+    }
     applyProviderToForm(true)
     hideSettingsMessage()
   }
@@ -1401,8 +1440,9 @@
     const wasOpen = !els.modeMenu.hidden
     els.modeMenu.hidden = !open
     els.modeBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+    if (els.actToggleBtn) els.actToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
     if (open && !wasOpen) {
-      const checked = state.settings.askBeforeActions !== false ? els.modeAskBtn : els.modeActBtn
+      const checked = modeOptionBtn(state.settings.approvalMode) || modeOptionBtn('normal')
       window.setTimeout(() => {
         if (els.modeMenu.hidden) return
         try {
@@ -1420,29 +1460,32 @@
     }
   }
 
-  async function setAskBeforeActions(ask) {
-    const value = ask !== false
-    const current = state.settings.askBeforeActions !== false
+  async function setApprovalMode(modeId) {
+    const value = EXT.normalizeApprovalMode(modeId)
+    const current = state.settings.approvalMode
     setModeMenuOpen(false)
     if (current === value) {
       updateComposerUi()
       if (els.prompt) els.prompt.focus()
       return
     }
-    state.settings = normalizeSettings({ ...state.settings, askBeforeActions: value })
-    if (els.settingsModal && !els.settingsModal.hidden) els.askBeforeInput.checked = value
+    state.settings = normalizeSettings({ ...state.settings, approvalMode: value })
+    if (els.settingsModal && !els.settingsModal.hidden) {
+      for (const id of EXT.APPROVAL_MODE_ORDER) {
+        const input = modeRadioInput(id)
+        if (input) input.checked = value === id
+      }
+    }
     updateSettingsUi()
     if (state.display.length === 0) renderChat()
+    // If the user switches to Auto while an Allow card is waiting, approve it right away.
+    if (state.approval && value === 'auto') resolveApproval(true)
     try {
       await chrome.storage.local.set({ [SETTINGS_KEY]: state.settings })
     } catch {
       // Keep the mode for this panel session.
     }
-    showToast(
-      value
-        ? 'Ask before actions is on. Page changes wait for your Allow.'
-        : 'Act without asking is on. Page changes run without Allow.'
-    )
+    showToast(currentModeInfo().toast)
     if (els.prompt) els.prompt.focus()
   }
 
@@ -1457,7 +1500,7 @@
       } catch {
         // Ignore focus failures.
       }
-    }, 30)
+    }, 40)
   }
 
   function closeSettings() {
@@ -1488,6 +1531,14 @@
     els.showKeyBtn.setAttribute('aria-label', show ? 'Hide API key' : 'Show API key')
   }
 
+  function readApprovalModeFromForm() {
+    for (const id of EXT.APPROVAL_MODE_ORDER) {
+      const input = modeRadioInput(id)
+      if (input && input.checked) return id
+    }
+    return state.settings.approvalMode || 'normal'
+  }
+
   function validateSettingsForm() {
     const provider = els.providerSelect.value
     const info = EXT.getProvider(provider)
@@ -1512,7 +1563,7 @@
         provider,
         model: model.slice(0, 120),
         baseUrl: baseUrl.slice(0, 500),
-        askBeforeActions: els.askBeforeInput.checked,
+        approvalMode: readApprovalModeFromForm(),
         keys,
       },
     }
@@ -1530,6 +1581,7 @@
     } catch {
       // Keep the settings for this panel session.
     }
+    if (state.approval && state.settings.approvalMode === 'auto') resolveApproval(true)
     closeSettings()
     updateSettingsUi()
     renderChat(true)
@@ -1586,8 +1638,7 @@
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
       event.preventDefault()
       if (els.modeMenu.hidden) setModeMenuOpen(true)
-      const ask = state.settings.askBeforeActions !== false
-      const target = event.key === 'ArrowDown' ? (ask ? els.modeAskBtn : els.modeActBtn) : els.modeActBtn
+      const target = modeOptionBtn(state.settings.approvalMode) || modeOptionBtn('normal')
       window.setTimeout(() => {
         try {
           target.focus()
@@ -1598,7 +1649,7 @@
     })
     els.modeMenu.addEventListener('click', (event) => event.stopPropagation())
     els.modeMenu.addEventListener('keydown', (event) => {
-      const options = [els.modeAskBtn, els.modeActBtn]
+      const options = EXT.APPROVAL_MODE_ORDER.map(modeOptionBtn).filter(Boolean)
       const current = options.indexOf(document.activeElement)
       let next = -1
       if (event.key === 'ArrowDown') next = current < 0 ? 0 : (current + 1) % options.length
@@ -1613,9 +1664,14 @@
         // Ignore focus failures.
       }
     })
-    els.modeAskBtn.addEventListener('click', () => void setAskBeforeActions(true))
-    els.modeActBtn.addEventListener('click', () => void setAskBeforeActions(false))
-    els.actToggleBtn.addEventListener('click', () => void setAskBeforeActions(state.settings.askBeforeActions === false))
+    for (const id of EXT.APPROVAL_MODE_ORDER) {
+      const option = modeOptionBtn(id)
+      if (option) option.addEventListener('click', () => void setApprovalMode(id))
+    }
+    els.actToggleBtn.addEventListener('click', (event) => {
+      event.stopPropagation()
+      setModeMenuOpen(els.modeMenu.hidden)
+    })
 
     els.prompt.addEventListener('input', () => {
       autoResizePrompt()
