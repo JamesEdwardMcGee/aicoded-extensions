@@ -100,7 +100,7 @@
     --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.3);
     --shadow-soft: 0 8px 30px rgb(0 0 0 / 0.3);
     --shadow-pop: 0 8px 30px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
-    --shadow-panel: 0 8px 30px rgb(0 0 0 / 0.4), 0 24px 64px rgb(0 0 0 / 0.5);
+    --shadow-panel: 0 8px 30px rgb(0 0 0 / 0.4), 0 24px 64px rgb(0 0 0 / 0.4);
     --shadow-composer: 0 8px 30px rgb(0 0 0 / 0.4), 0 2px 8px rgb(0 0 0 / 0.25);
   }
 }
@@ -333,7 +333,7 @@ textarea::placeholder {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
-/* ── Chat area ────────────────────────────────────────────────────── */
+/* ── Chat area ───────────────────────────────────────────────────── */
 
 .chat {
   flex: 1;
@@ -433,7 +433,7 @@ textarea::placeholder {
   gap: 6px;
 }
 
-/* ── Messages (match the web app chat) ────────────────────────────── */
+/* ── Messages (match the web app chat) ───────────────────────────── */
 
 .msg-row {
   display: flex;
@@ -926,6 +926,10 @@ textarea::placeholder {
   color: var(--act);
 }
 
+.mode-btn.is-normal {
+  color: var(--text);
+}
+
 .mode-icon {
   display: inline-flex;
   align-items: center;
@@ -944,7 +948,7 @@ textarea::placeholder {
   left: 0;
   bottom: calc(100% + 8px);
   z-index: 30;
-  width: 270px;
+  width: 300px;
   max-width: calc(100vw - 32px);
   padding: 6px;
   border: 1px solid var(--border);
@@ -1387,6 +1391,37 @@ textarea::placeholder {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.42;
+}
+
+.mode-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.mode-fieldset legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.mode-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mode-choice {
+  padding: 9px 11px;
+}
+
+.mode-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+}
+
+.mode-choice input {
+  margin-top: 3px;
 }
 
 .privacy-note {
