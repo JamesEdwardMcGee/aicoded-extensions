@@ -232,7 +232,7 @@ async function findAiCodedTab() {
  *  It returns only the signed-in user, the locked key vault text, and the
  *  provider keys saved in the web app's local storage. */
 async function readAccountInPage() {
-  const out = { me: null, vault: null, local: null, reachable: false }
+  const out = { me: null, vault: null, local: null, billing: null, reachable: false }
   try {
     const res = await fetch('/api/auth/me', {
       credentials: 'same-origin',
@@ -249,6 +249,31 @@ async function readAccountInPage() {
   }
   if (!out.reachable) return out
   if (out.me && !out.me.guest) {
+    // Read-only plan + wallet summary from the server (never starts checkout).
+    try {
+      const res = await fetch('/api/billing', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      })
+      const data = await res.json().catch(() => null)
+      if (res.ok && data && typeof data === 'object') {
+        const wallet = data.wallet && typeof data.wallet === 'object' ? data.wallet : {}
+        out.billing = {
+          plan: data.plan === 'max' ? 'max' : data.plan === 'pro' ? 'pro' : 'free',
+          active: Boolean(data.active),
+          status: typeof data.status === 'string' ? data.status : '',
+          byokOnly: Boolean(data.byokOnly),
+          walletBalancePence: Math.max(0, Number(wallet.balancePence) || 0),
+          walletCreditPence: Math.max(0, Number(wallet.creditPence) || 0),
+          currentPeriodEnd: Number(data.currentPeriodEnd) || 0,
+          cancelAtPeriodEnd: Boolean(data.cancelAtPeriodEnd),
+          paymentFailed: Boolean(data.paymentFailed),
+        }
+      }
+    } catch {
+      // The plan row stays hidden when billing cannot be read.
+    }
     try {
       const res = await fetch('/api/sync?op=list', {
         credentials: 'same-origin',
@@ -370,6 +395,7 @@ async function connectAiCodedAccount(silentCheck) {
     user: { name: String(user.name || ''), email: String(user.email || '') },
     vault: data.vault && typeof data.vault.value === 'string' ? data.vault : null,
     local: data.local && typeof data.local === 'object' ? data.local : null,
+    billing: data.billing && typeof data.billing === 'object' ? data.billing : null,
   }
 }
 

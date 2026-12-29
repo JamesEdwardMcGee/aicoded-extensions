@@ -1231,6 +1231,23 @@ textarea::placeholder {
   overflow-wrap: anywhere;
 }
 
+.account-plan {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.account-plan-text {
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .account-vault {
   display: flex;
   flex-direction: column;

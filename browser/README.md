@@ -27,14 +27,14 @@ DeepSeek, Grok, Together, Cerebras, LLM7, local Ollama, or any
 OpenAI-compatible API). Keys stay in this browser only
 (`chrome.storage.local`) and are sent only to the provider you pick.
 
-## Install (unpacked, version 2.3.0)
+## Install (unpacked, version 2.4.0)
 
 1. Download the extension folder to your computer. Keep all files together
    (`manifest.json`, `background.js`, `content.js`, `lib.js`, `panel.html`,
    `panel.css`, `panel.js`, and the `icons` and `fonts` folders).
    **If you download the GitHub ZIP:** extract it, then use the `browser`
    folder inside the extracted folder (`aicoded-extensions-main` for the main
-   branch ZIP, or `aicoded-extensions-2.3.0` for the v2.3.0 release ZIP). Do
+   branch ZIP, or `aicoded-extensions-2.4.0` for the v2.4.0 release ZIP). Do
    not select that top folder itself. It has no `manifest.json`, and Chrome
    shows “Manifest file is missing or unreadable”.
 2. Open `chrome://extensions` in Chrome, or `edge://extensions` in Edge.

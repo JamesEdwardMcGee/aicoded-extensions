@@ -33,7 +33,7 @@
     labels: new Map(),
     workingText: '',
     step: 1,
-    account: { email: '', name: '', vault: null, unlockedVault: '' },
+    account: { email: '', name: '', vault: null, unlockedVault: '', billing: null },
     accountBusy: false,
     awaitingSignIn: false,
     accountPoll: 0,
@@ -284,6 +284,7 @@
       'modeAutoInput', 'modeNormalInput', 'modeManualInput', 'settingsMessage', 'testBtn', 'cancelSettingsBtn', 'saveSettingsBtn', 'toast',
       'topbarTitle', 'suggestions', 'composerBox', 'accountDetail', 'accountConnectBtn',
       'accountVault', 'vaultPassphrase', 'vaultUnlockBtn', 'accountMessage', 'accountForgetBtn',
+      'accountPlanRow', 'accountPlanText', 'accountPlanBtn',
     ]
     els = {}
     for (const id of ids) els[id] = document.getElementById(id)
@@ -1167,7 +1168,22 @@
     const connected = Boolean(state.account.email)
     els.accountDetail.textContent = connected
       ? `Signed in as ${state.account.email}`
-      : 'Sign in to load your saved provider keys.'
+      : 'Sign in to load your saved provider keys and see your plan.'
+    if (els.accountPlanRow) {
+      const billing = state.account.billing && typeof state.account.billing === 'object' ? state.account.billing : null
+      const plan = billing && billing.plan === 'max' ? 'Max' : billing && billing.plan === 'pro' ? 'Pro' : 'Free'
+      const paid = plan !== 'Free'
+      const pounds = (pence) => `£${(Math.max(0, Number(pence) || 0) / 100).toFixed(2)}`
+      els.accountPlanRow.hidden = !connected
+      if (connected) {
+        els.accountPlanText.textContent = !billing
+          ? 'Plan unavailable — check again'
+          : paid
+            ? `${plan} plan · ${pounds(billing.walletBalancePence)} wallet${billing.cancelAtPeriodEnd ? ' · cancels at period end' : ''}${billing.paymentFailed ? ' · payment failed' : ''}`
+            : 'Free plan · BYOK only · £0 wallet'
+        els.accountPlanBtn.textContent = paid ? 'Manage plan on web' : 'Upgrade on web'
+      }
+    }
     els.accountConnectBtn.textContent = state.awaitingSignIn ? 'Check sign-in' : connected ? 'Check again' : 'Sign in'
     els.accountConnectBtn.disabled = state.accountBusy
     els.accountForgetBtn.hidden = !connected && !state.awaitingSignIn
@@ -1253,6 +1269,7 @@
     const user = res.user && typeof res.user === 'object' ? res.user : {}
     state.account.email = String(user.email || '').trim().slice(0, 254)
     state.account.name = String(user.name || '').trim().slice(0, 80)
+    state.account.billing = res.billing && typeof res.billing === 'object' ? res.billing : null
     const incomingVault = res.vault && typeof res.vault.value === 'string' ? res.vault : null
     state.account.vault = incomingVault && incomingVault.value !== state.account.unlockedVault ? incomingVault : null
     const local = res.local && typeof res.local === 'object' ? res.local : {}
@@ -1312,6 +1329,7 @@
       state.account.name = ''
       state.account.vault = null
       state.account.unlockedVault = ''
+      state.account.billing = null
       saveAccountSession()
       state.awaitingSignIn = true
       updateAccountUi()
@@ -1380,7 +1398,7 @@
     const hadAccount = Boolean(state.account.email)
     stopAccountPolling()
     state.awaitingSignIn = false
-    state.account = { email: '', name: '', vault: null, unlockedVault: '' }
+    state.account = { email: '', name: '', vault: null, unlockedVault: '', billing: null }
     try {
       chrome.storage.local.set({ [ACCOUNT_KEY]: null }).catch(() => {})
     } catch {
@@ -1692,6 +1710,10 @@
     els.saveSettingsBtn.addEventListener('click', () => void saveSettingsFromForm())
     els.testBtn.addEventListener('click', () => void testConnectionFromForm())
     els.accountConnectBtn.addEventListener('click', () => void connectAccount(false))
+    els.accountPlanBtn?.addEventListener('click', () => {
+      // Payments only happen on the website in a normal browser tab.
+      window.open('https://aicoded.co.uk/billing', '_blank', 'noopener,noreferrer')
+    })
     els.vaultUnlockBtn.addEventListener('click', () => void unlockAccountVault())
     els.accountForgetBtn.addEventListener('click', forgetAccount)
     els.vaultPassphrase.addEventListener('keydown', (event) => {
